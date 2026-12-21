@@ -754,15 +754,16 @@ class GameView(ctx: Context) : View(ctx) {
         pixel.colorFilter = null; pixel.alpha = 255
         dst.set(pl, gy, pl + hud.width * BAR, gy + hud.height * BAR)
         c.drawBitmap(hud, null, dst, pixel)
-        barFill(c, pl, gy + HP_ROW * BAR, w.hero.hp / World.HERO_HP, HP_LIGHT, HP_RED, HP_DEEP)
-        barFill(c, pl, gy + XP_ROW * BAR, w.xp / w.xpNeed().toFloat(), SOUL_LIGHT, SOUL, SOUL_DEEP)
-        val mid = pl + (BAR_L + BAR_R) / 2f * BAR
-        font(pxMed, 23f, CREAM, Paint.Align.CENTER)
-        shadowText(c, hpText, mid, gy + (HP_ROW + BAR_ROWS) * BAR - 5f, 2f)
-        shadowText(c, levelText, mid, gy + (XP_ROW + BAR_ROWS) * BAR - 5f, 2f)
+        barFill(c, pl, gy + HP_ROW * BAR, HP_L, HP_R, w.hero.hp / World.HERO_HP, HP_LIGHT, HP_RED, HP_DEEP)
+        barFill(c, pl, gy + XP_ROW * BAR, XP_L, XP_R, w.xp / w.xpNeed().toFloat(), SOUL_LIGHT, SOUL, SOUL_DEEP)
+        // Çubuklar ince: değerler çubukların üstüne, sağ uçlarına yaslı yazılır
+        font(pxMed, 26f, CREAM, Paint.Align.RIGHT)
+        shadowText(c, hpText, pl + HP_R * BAR, gy + HP_ROW * BAR - 12f, 2f)
+        font(pxMed, 24f, SOUL, Paint.Align.RIGHT)
+        shadowText(c, levelText, pl + XP_R * BAR, gy + XP_ROW * BAR - 9f, 2f)
         if (showFps) {
             font(pxReg, 24f, MUTED, Paint.Align.LEFT)
-            shadowText(c, fpsText, pl, gy + hud.height * BAR + 36f, 2f)
+            shadowText(c, fpsText, pl, gy + hud.height * BAR + 30f, 2f)
         }
 
         // Süre (üst orta)
@@ -854,23 +855,29 @@ class GameView(ctx: Context) : View(ctx) {
     }
 
     /**
-     * Çubuğun dolgusu: [frac] kadarı dolu, tam sanat pikseli adımlarıyla ilerler. Üstte açık bir şerit, altta koyu bir
-     * gölge ve ucunda parlak bir çizgi vardır (piksel art gölgelendirme). [x0] göstergenin sol kenarı, [top] dolgunun üstü.
+     * Çubuğun dolgusu: [frac] kadarı dolu, tam sanat pikseli adımlarıyla ilerler. Piksel art gölgelendirme: üstte parlak
+     * bir ışık satırı, ortada asıl renk, altta gölge; belirli aralıklarla ince bölme çizgileri ve dolgunun ucunda
+     * parlak bir çizgi. [x0] göstergenin sol kenarı, [top] dolgunun üstü, [l]..[r] iç boşluğun sütunları.
      */
-    private fun barFill(c: Canvas, x0: Float, top: Float, frac: Float, light: Int, base: Int, deep: Int) {
-        val n = Math.round((BAR_R - BAR_L) * frac.coerceIn(0f, 1f))
+    private fun barFill(c: Canvas, x0: Float, top: Float, l: Int, r: Int, frac: Float, light: Int, base: Int, deep: Int) {
+        val n = Math.round((r - l) * frac.coerceIn(0f, 1f))
         if (n <= 0) return
-        val l = x0 + BAR_L * BAR
-        val r = l + n * BAR
+        val x = x0 + l * BAR
+        val e = x + n * BAR
+        val h = BAR_ROWS * BAR
         flat.color = base
-        c.drawRect(l, top, r, top + BAR_ROWS * BAR, flat)
+        c.drawRect(x, top, e, top + h, flat)
         flat.color = light
-        c.drawRect(l, top + BAR, r, top + 2f * BAR, flat)
+        c.drawRect(x, top + BAR, e, top + 2f * BAR, flat)
         flat.color = deep
-        c.drawRect(l, top + (BAR_ROWS - 2) * BAR, r, top + BAR_ROWS * BAR, flat)
+        c.drawRect(x, top + (BAR_ROWS - 1) * BAR, e, top + h, flat)
+        // Bölme çizgileri: çubuğu eşit parçalara ayırır
+        flat.color = BAR_SHADE
+        var s = BAR_SEGMENT
+        while (s < n) { c.drawRect(x + s * BAR, top, x + (s + 1) * BAR, top + h, flat); s += BAR_SEGMENT }
         // Uçtaki parlak çizgi: dolgunun nerede bittiği bir bakışta görülür
-        flat.color = light
-        c.drawRect(r - BAR, top, r, top + BAR_ROWS * BAR, flat)
+        flat.color = BAR_GLINT
+        c.drawRect(e - BAR, top, e, top + h, flat)
     }
 
     /** Piksel simge: [h] birim yüksekliğinde, yumuşatmadan (sol üst köşesi x, y). */
@@ -1066,11 +1073,16 @@ class GameView(ctx: Context) : View(ctx) {
         const val SOUL_DEEP = 0xFF4FAFC2.toInt()
         const val HP_LIGHT = 0xFFE8695C.toInt()
         const val HP_DEEP = 0xFF8C2824.toInt()
-        /** Göstergede bir sanat pikselinin arayüz birimi. */
-        const val BAR = 3f
-        /** Çubukların iç boşluğu, gösterge görselinde (sanat pikseli): sol ve sağ sütun, can ve ruh çubuğunun üst satırı, satır sayısı. */
-        const val BAR_L = 47; const val BAR_R = 169
-        const val HP_ROW = 7; const val XP_ROW = 24; const val BAR_ROWS = 8
+        const val BAR_GLINT = 0x66FFFFFF
+        const val BAR_SHADE = 0x40000000
+        /** Göstergede bir sanat pikselinin arayüz birimi (1440p ekranda tam 3 ekran pikseli). */
+        const val BAR = 2.25f
+        /** Çubukların iç boşluğu, gösterge görselinde (sanat pikseli): can ve ruh çubuğunun sütunları, üst satırı, satır sayısı. */
+        const val HP_L = 73; const val HP_R = 186; const val HP_ROW = 25
+        const val XP_L = 70; const val XP_R = 198; const val XP_ROW = 45
+        const val BAR_ROWS = 5
+        /** Dolgudaki bölme çizgilerinin aralığı (sanat pikseli). */
+        const val BAR_SEGMENT = 13
         const val HP_IN_L = 9; const val HP_IN_R = 149; const val HP_IN_T = 9; const val HP_IN_B = 18
         const val XP_IN_L = 4; const val XP_IN_R = 156; const val XP_IN_T = 4; const val XP_IN_B = 10
         /** Rüzgârda sallanma şeridindeki kare sayısı ve oynatma hızı (kare/saniye). */

@@ -1,5 +1,5 @@
-Sol üstte tek parça gösterge.
+Sol üstte yeni gösterge.
 
-- Kahramanın portresi, can ve ruh çubukları tek bir bileşen: demir çerçeve, altın köşeler
-- Dolgular yeniden tasarlandı: üstte ışık, altta gölge, ucunda parlak çizgi
-- Can değeri ve seviye çubukların içinde yazıyor
+- Altın halkalı yuvarlak portre; can ve ruh çubukları ondan sağa uzanıyor (ok uçlu, altın çerçeveli)
+- Dolgular yeniden tasarlandı: üstte ışık, altta gölge, bölme çizgileri, ucunda parlak çizgi
+- Can değeri ve seviye çubukların sağ ucunda yazıyor

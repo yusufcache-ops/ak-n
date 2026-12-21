@@ -88,19 +88,24 @@ for ad in sorted(os.listdir(os.path.join(SRC, 'kare'))):
     im.save(os.path.join(CIKTI, ad + '.png'))
     print(ad, (w, h), 'x', len(frames), 'kare')
 
-# Sol üstteki birleşik gösterge (portre çerçevesi + can ve ruh çubukları tek parça, PixelLab'de çizildi):
-# boş kenarlar kırpılır, portre çerçevesiyle çubuklar arasındaki bir piksellik boşluk kapatılır ve kahramanın yüzü
-# çerçevenin iç boşluğuna (31x28) birebir ölçekle yerleştirilir. Çubukların içi oyunda boyanır.
+# Sol üstteki gösterge (altın halkalı yuvarlak portre madalyonu + sağa uzanan ok uçlu can ve ruh çubukları,
+# PixelLab'de tek görsel olarak çizildi): boş kenarlar kırpılır ve kahramanın yüzü madalyonun iç dairesine yerleştirilir
+# (yalnız dairenin içindeki düz zemin pikselleri değişir, altın halka olduğu gibi kalır). Çubukların içi oyunda boyanır.
 hud = Image.open(os.path.join(SRC, 'portre', 'hud.png')).convert('RGBA')
 hud = hud.crop(hud.getbbox())
-assert hud.size == (174, 40), hud.size
-px = hud.load()
-for y in range(7, 36):
-    for x in (41, 42):
-        if px[x, y][3] == 0:
-            px[x, y] = (38, 38, 51, 255)
-face = Image.open(os.path.join(SRC, 'portre', 'hero.png')).convert('RGBA').crop((16, 6, 47, 34))
-hud.paste((11, 18, 14, 255), (5, 6, 36, 34))
-hud.paste(face, (5, 6), face)
+assert hud.size == (207, 64), hud.size
+face = Image.open(os.path.join(SRC, 'portre', 'hero.png')).convert('RGBA')
+px = hud.load(); fp = face.load()
+CX, CY, R = 29.5, 30.5, 19.6
+for y in range(hud.height):
+    for x in range(56):
+        r, g, b, a = px[x, y]
+        d2 = (x - CX) ** 2 + (y - CY) ** 2
+        gold = r > b + 40 and r > 110
+        # İçte her şey (zeminin benekleri dahil), halkanın dibinde yalnız açık zemin pikselleri değişir: halkanın iç gölgesi kalır
+        if a and not gold and (d2 <= 17.2 ** 2 or (d2 <= R * R and r + g + b >= 120)):
+            fx, fy = x - 30 + 32, y - 31 + 25   # portredeki yüzün ortası dairenin ortasına gelir
+            q = fp[fx, fy] if 0 <= fx < 64 and 0 <= fy < 64 else (0, 0, 0, 0)
+            px[x, y] = q if q[3] else (11, 18, 14, 255)
 hud.save(os.path.join(CIKTI, 'px_hud.png'))
 print('px_hud', hud.size)
