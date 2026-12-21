@@ -210,8 +210,11 @@ class GameView(ctx: Context) : View(ctx) {
     private val shockTint = PorterDuffColorFilter(0xB0CDE9FF.toInt(), PorterDuff.Mode.SRC_ATOP)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG)
-    /** Piksel art için: yumuşatma yok. */
-    private val pixel = Paint()
+    /** Piksel art için: yumuşatma yok (yeni Android sürümlerinde Paint varsayılan olarak yumuşatır; açıkça kapatılır). */
+    private val pixel = Paint().apply { isFilterBitmap = false; isAntiAlias = false; isDither = false }
+    /** Ana menünün sol tarafını kesintisiz karartan geçiş. */
+    private val menuShade = Paint()
+    private var menuShadeW = 0f
     private val hurtTint = PorterDuffColorFilter(0x99E0483A.toInt(), PorterDuff.Mode.SRC_ATOP)
     private val src = Rect()
     private val dstPx = Rect()
@@ -1668,13 +1671,12 @@ class GameView(ctx: Context) : View(ctx) {
      */
     private fun drawMenu(c: Canvas) {
         // Soldan sağa açılan karartma
-        val bands = 14
-        val bw = viewW * 0.5f / bands
-        for (j in 0 until bands) {
-            flat.color = MENU_DIM; flat.alpha = (170f * (1f - j / bands.toFloat())).toInt()
-            c.drawRect(j * bw, 0f, (j + 1) * bw + 1f, UI_H, flat)
+        if (menuShadeW != viewW) {
+            menuShadeW = viewW
+            menuShade.shader = android.graphics.LinearGradient(0f, 0f, viewW * 0.5f, 0f,
+                (MENU_DIM and 0x00FFFFFF) or (170 shl 24), MENU_DIM and 0x00FFFFFF, android.graphics.Shader.TileMode.CLAMP)
         }
-        flat.alpha = 255
+        c.drawRect(0f, 0f, viewW * 0.5f, UI_H, menuShade)
         val l = padL + 72f
         // Başlık
         font(pxBold, 196f, GOLD, Paint.Align.LEFT, spacing = 0.08f)
