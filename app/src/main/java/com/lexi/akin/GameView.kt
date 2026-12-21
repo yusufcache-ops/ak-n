@@ -52,6 +52,10 @@ class GameView(ctx: Context) : View(ctx) {
     private var bestKills = prefs.getInt("bestKills", 0)
     private var recordText = ""
     private var showFps = prefs.getBoolean("fps", true)
+    private var musicOn = prefs.getBoolean("music", true)
+    /** Müzik düzeyi, 0..10 (0: sessiz). */
+    private var musicVol = prefs.getInt("musicVol", 7).coerceIn(0, MUSIC_STEPS)
+    private val music = Music(ctx)
 
     /**
      * İki ayrı ölçek vardır:
@@ -231,6 +235,10 @@ class GameView(ctx: Context) : View(ctx) {
     private val btnSettings = RectF()
     private val btnClose = RectF()
     private val rowFps = RectF()
+    private val rowMusic = RectF()
+    private val btnVolDown = RectF()
+    private val btnVolUp = RectF()
+    private val volBar = RectF()
     private val btnUpdate = RectF()
     private val btnAgain = RectF()
     private val cards = Array(3) { RectF() }
@@ -249,12 +257,17 @@ class GameView(ctx: Context) : View(ctx) {
 
     fun resume() {
         running = true
+        music.release()
         lastNanos = 0L
         invalidate()
     }
 
+    /** Etkinlik kapanırken çalıcılar bırakılır. */
+    fun close() = music.close()
+
     fun pause() {
         running = false
+        music.hold()
         releaseStick()
         // Uygulamadan çıkılınca oyun duraklar
         if (screen == Screen.GAME) screen = Screen.PAUSE
@@ -372,6 +385,13 @@ class GameView(ctx: Context) : View(ctx) {
         return true
     }
 
+    /** Müzik düzeyini ayarlar ve saklar; düzey değişince müzik de açılır (kısık düzeyde kapalı kalmasın). */
+    private fun setVolume(v: Int) {
+        musicVol = v.coerceIn(0, MUSIC_STEPS)
+        musicOn = musicVol > 0
+        prefs.edit().putInt("musicVol", musicVol).putBoolean("music", musicOn).apply()
+    }
+
     private fun menuTap(x: Float, y: Float) {
         when (screen) {
             Screen.MENU -> when {
@@ -396,6 +416,15 @@ class GameView(ctx: Context) : View(ctx) {
                     showFps = !showFps
                     prefs.edit().putBoolean("fps", showFps).apply()
                 }
+                rowMusic.contains(x, y) -> {
+                    musicOn = !musicOn
+                    prefs.edit().putBoolean("music", musicOn).apply()
+                }
+                btnVolDown.contains(x, y) -> setVolume(musicVol - 1)
+                btnVolUp.contains(x, y) -> setVolume(musicVol + 1)
+                // Çubuğa dokununca düzey doğrudan oraya gelir (dokunma payı için biraz geniş)
+                x >= volBar.left - 10f && x <= volBar.right + 10f && y >= volBar.top - 24f && y <= volBar.bottom + 24f ->
+                    setVolume(ceil((x - volBar.left) / 40f).toInt())
                 btnUpdate.contains(x, y) -> when (Updater.state) {
                     is UpdateState.Available -> Updater.install(context)
                     is UpdateState.Downloading, is UpdateState.Installing, is UpdateState.Checking -> {}
@@ -423,6 +452,11 @@ class GameView(ctx: Context) : View(ctx) {
         }
 
         val inMenu = screen == Screen.MENU || (screen == Screen.SETTINGS && settingsFrom == Screen.MENU)
+        // Müzik: menüde menü parçası; oyunda oyun parçası, pencere açıkken (duraklatma, oyun bitti) kısılır
+        val vol = if (musicOn) musicVol / MUSIC_STEPS.toFloat() else 0f
+        if (inMenu) music.aim(MUSIC_MENU * vol, 0f)
+        else music.aim(0f, vol * (if (screen == Screen.GAME || screen == Screen.LEVELUP) MUSIC_GAME else MUSIC_GAME * MUSIC_DUCK))
+        music.update(dt.coerceAtMost(0.1f))
         // Menü tablosunun hareketi (ateş, kıvılcım, sis) bu saatle akar
         if (inMenu) windTime += dt.coerceAtMost(World.MAX_DT)
 
@@ -1750,7 +1784,7 @@ class GameView(ctx: Context) : View(ctx) {
     }
 
     private fun drawSettings(c: Canvas) {
-        val p = panel(c, 1240f, 516f)
+        val p = panel(c, 1240f, 788f)
         val l = p.left + 72f; val r = p.right - 72f; val t = p.top
         title(c, "AYARLAR", p.centerX(), t + 56f + 78f)
 
@@ -1774,8 +1808,33 @@ class GameView(ctx: Context) : View(ctx) {
         fill.color = LINE
         c.drawRect(l, y1 + 122f, r, y1 + 124f, fill)
 
+        // Müzik
+        val ym = y1 + 136f
+        rowMusic.set(l, ym, r, ym + 124f)
+        font(pxMed, 36f, CREAM, Paint.Align.LEFT)
+        c.drawText("Müzik", l, ym + 75f, text)
+        toggle(c, r - 136f, ym + 26f, musicOn)
+        fill.color = LINE
+        c.drawRect(l, ym + 122f, r, ym + 124f, fill)
+
+        // Müzik düzeyi: eksi, on basamaklı çubuk, artı (müzik kapalıyken soluk)
+        val yv = ym + 136f
+        font(pxMed, 36f, if (musicOn) CREAM else MUTED, Paint.Align.LEFT)
+        c.drawText("Müzik düzeyi", l, yv + 75f, text)
+        btnVolUp.set(r - 84f, yv + 20f, r, yv + 104f)
+        volBar.set(btnVolUp.left - 20f - MUSIC_STEPS * 40f + 8f, yv + 34f, btnVolUp.left - 20f, yv + 90f)
+        btnVolDown.set(volBar.left - 20f - 84f, yv + 20f, volBar.left - 20f, yv + 104f)
+        button(c, btnVolDown, "−", size = 44f)
+        button(c, btnVolUp, "+", size = 44f)
+        for (j in 0 until MUSIC_STEPS) {
+            val x = volBar.left + j * 40f
+            box(c, x, volBar.top, x + 32f, volBar.bottom, if (j < musicVol) (if (musicOn) GOLD else GOLD_DARK) else GLASS, if (j < musicVol) 0 else GOLD_DARK)
+        }
+        fill.color = LINE
+        c.drawRect(l, yv + 122f, r, yv + 124f, fill)
+
         // Güncelleme denetimi
-        val y2 = y1 + 136f
+        val y2 = yv + 136f
         val st = Updater.state
         font(pxMed, 36f, CREAM, Paint.Align.LEFT)
         c.drawText("Güncelleme denetimi", l, y2 + 58f, text)
@@ -1830,6 +1889,11 @@ class GameView(ctx: Context) : View(ctx) {
         const val STICK_REACH = 1.5f
         /** Arayüzün birim yüksekliği (tasarımdaki ekran). */
         const val UI_H = 1080f
+        /** Müzik düzeyleri: menü, oyun ve pencere açıkken oyunun kısılma oranı. */
+        const val MUSIC_STEPS = 10
+        const val MUSIC_MENU = 1f
+        const val MUSIC_GAME = 0.8f
+        const val MUSIC_DUCK = 0.4f
         /** Ana menü tablosunda kamp ateşinin yeri (tablonun pikseli): alevin tabanı. */
         const val MENU_DIM = 0xFF05080E.toInt()
         const val FIRE_CORE = 0xFFFFF2B0.toInt()
