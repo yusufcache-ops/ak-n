@@ -177,9 +177,13 @@ class World(seed: Long = System.nanoTime()) {
         private set
     /** Düşman başına: yıldırım çarpmasının görseli için kalan süre. */
     val eshock = FloatArray(MAX_ENEMIES)
+    /** Zehrin kalan süresi (saniye); 0 ise yaratık zehirli değildir. */
+    val epoison = FloatArray(MAX_ENEMIES)
 
     private var auraTick = 0f
     private var boltTick = 0f
+    private var poisonTick = 0f
+    private var poisonBeat = 0f
     /** Auranın yarıçapı (0 = yetenek yok), yarım saniyede verdiği hasar ve hasarın cana dönen payı. */
     fun auraRadius(): Float = if (power[AURA] == 0) 0f else AURA_R + AURA_R_STEP * power[AURA]
     fun auraDamage(): Float = AURA_DAMAGE + AURA_DAMAGE_STEP * power[AURA]
@@ -238,6 +242,70 @@ class World(seed: Long = System.nanoTime()) {
     val blastAge = FloatArray(MAX_BLASTS) { BLAST_LIFE }
     private var blastNext = 0
     fun blastDamage(): Float = chainDamage() * BLAST_FACTOR
+
+    // ---- Veba: aralıklarla bir yaratığı zehirler; zehirli ölen, çevresine bulaştırır ve yerde zehir birikintisi bırakır
+    fun poisonEvery(): Float = POISON_EVERY - POISON_EVERY_STEP * power[POISON]
+    fun poisonDamage(): Float = POISON_DAMAGE + POISON_DAMAGE_STEP * power[POISON]
+    fun poisonTime(): Float = POISON_TIME + POISON_TIME_STEP * power[POISON]
+    fun poisonRange(): Float = POISON_RANGE + POISON_RANGE_STEP * power[POISON]
+    fun poisonSpread(): Int = POISON_SPREAD + power[POISON]
+
+    /** Yerdeki zehir birikintileri (yaşı [PUDDLE_TIME]'a varınca biter). */
+    val pudX = FloatArray(MAX_PUDDLES)
+    val pudY = FloatArray(MAX_PUDDLES)
+    val pudAge = FloatArray(MAX_PUDDLES) { PUDDLE_TIME }
+    private var pudNext = 0
+    /** Zehirli ölenlerin saçtığı bulutlar (görsel). */
+    val cloudX = FloatArray(MAX_CLOUDS)
+    val cloudY = FloatArray(MAX_CLOUDS)
+    val cloudAge = FloatArray(MAX_CLOUDS) { CLOUD_LIFE }
+    private var cloudNext = 0
+    /** Bulaşma izleri: zehrin bir noktadan yeni kurbana süzülüşü (görsel). */
+    val sporeX1 = FloatArray(MAX_SPORES)
+    val sporeY1 = FloatArray(MAX_SPORES)
+    val sporeX2 = FloatArray(MAX_SPORES)
+    val sporeY2 = FloatArray(MAX_SPORES)
+    val sporeAge = FloatArray(MAX_SPORES) { SPORE_LIFE }
+    private var sporeNext = 0
+
+    /** [i] yaratığını zehirler; zehir ([fromX], [fromY]) noktasından ona süzülür. */
+    private fun infect(i: Int, fromX: Float, fromY: Float) {
+        epoison[i] = poisonTime()
+        val s = sporeNext
+        sporeNext = (sporeNext + 1) % MAX_SPORES
+        sporeX1[s] = fromX; sporeY1[s] = fromY; sporeX2[s] = ex[i]; sporeY2[s] = ey[i] - BODY_HEIGHT
+        sporeAge[s] = 0f
+    }
+
+    /** En yakın, zehirli olmayan canlı yaratık ([range] içinde, [skip] hariç); yoksa -1. */
+    private fun nearestClean(x: Float, y: Float, range: Float, skip: Int): Int {
+        var best = -1
+        var bestD = range * range
+        for (i in 0 until enemyCount) {
+            if (i == skip || edying[i] > 0f || epoison[i] > 0f) continue
+            val dx = ex[i] - x; val dy = ey[i] - y
+            val d2 = dx * dx + dy * dy
+            if (d2 < bestD) { bestD = d2; best = i }
+        }
+        return best
+    }
+
+    /** Zehirli [i] öldü: bulut saçar, yerde birikinti bırakır, yakındaki temiz yaratıklara bulaşır. */
+    private fun plague(i: Int) {
+        val x = ex[i]; val y = ey[i]
+        val c = cloudNext
+        cloudNext = (cloudNext + 1) % MAX_CLOUDS
+        cloudX[c] = x; cloudY[c] = y; cloudAge[c] = 0f
+        val p = pudNext
+        pudNext = (pudNext + 1) % MAX_PUDDLES
+        pudX[p] = x; pudY[p] = y; pudAge[p] = 0f
+        var left = poisonSpread()
+        while (left-- > 0) {
+            val t = nearestClean(x, y, poisonRange(), i)
+            if (t < 0) break
+            infect(t, x, y - BODY_HEIGHT)
+        }
+    }
 
     /** Nihai aura (Kan Halesi) içindeki yaratık yavaşlar. */
     fun slowed(i: Int): Boolean {
@@ -433,7 +501,7 @@ class World(seed: Long = System.nanoTime()) {
         eattack[i] = NO_ATTACK
         emove[i] = false
         evx[i] = 0f; evy[i] = 0f
-        estun[i] = 0f; eshock[i] = 0f
+        estun[i] = 0f; eshock[i] = 0f; epoison[i] = 0f
         enemyCount++
         return i
     }
@@ -445,7 +513,7 @@ class World(seed: Long = System.nanoTime()) {
         edying[i] = edying[last]; ephase[i] = ephase[last]
         etimer[i] = etimer[last]; eattack[i] = eattack[last]; emove[i] = emove[last]
         evx[i] = evx[last]; evy[i] = evy[last]
-        estun[i] = estun[last]; eshock[i] = eshock[last]
+        estun[i] = estun[last]; eshock[i] = eshock[last]; epoison[i] = epoison[last]
         enemyCount = last
     }
 
@@ -466,6 +534,7 @@ class World(seed: Long = System.nanoTime()) {
             val touch = HERO_RADIUS + t.radius
             if (etimer[i] > 0f) etimer[i] -= dt
             if (eshock[i] > 0f) eshock[i] -= dt
+            if (epoison[i] > 0f) epoison[i] -= dt
             emove[i] = false
             // Sersemleyen kıpırdayamaz
             if (estun[i] > 0f) { estun[i] -= dt; i++; continue }
@@ -789,6 +858,7 @@ class World(seed: Long = System.nanoTime()) {
             // Can Çalma: her öldürme biraz can verir
             if (skill[SKILL_LIFESTEAL] > 0) hero.hp = min(maxHp, hero.hp + skill[SKILL_LIFESTEAL])
             dropLoot(i)
+            if (epoison[i] > 0f) plague(i)
             return true
         }
         if (knock > 0f && etype[i] != BOSS && etype[i] != GIANT) {
@@ -857,6 +927,47 @@ class World(seed: Long = System.nanoTime()) {
                 }
             }
         }
+        if (power[POISON] > 0) {
+            // Kendiliğinden: aralıklarla kahramana en yakın temiz yaratık zehirlenir
+            poisonTick -= dt
+            if (poisonTick <= 0f) {
+                poisonTick = 0f
+                val t = nearestClean(hero.x, hero.y, POISON_REACH, -1)
+                if (t >= 0) { infect(t, hero.x, hero.y - BODY_HEIGHT); poisonTick = poisonEvery() }
+            }
+            poisonBeat -= dt
+            if (poisonBeat <= 0f) {
+                poisonBeat = POISON_BEAT
+                val dmg = poisonDamage()
+                for (i in 0 until enemyCount) {
+                    if (edying[i] > 0f) continue
+                    // Birikintiye basan zehirlenir
+                    if (epoison[i] <= 0f) {
+                        for (p in 0 until MAX_PUDDLES) {
+                            if (pudAge[p] >= PUDDLE_TIME) continue
+                            val dx = ex[i] - pudX[p]; val dy = ey[i] - pudY[p]
+                            val reach = PUDDLE_R + TYPES[etype[i]].radius
+                            if (dx * dx + dy * dy <= reach * reach) { epoison[i] = poisonTime(); break }
+                        }
+                    }
+                    if (epoison[i] > 0f) hit(i, dmg, 0f, 0f, 0f)
+                }
+                // Nihai hâl (Kara Veba): zehirli yaratık ölmeden de bulaştırır. Her vuruşta, yanındaki bir temiz
+                // yaratığa geçer; bu vuruşta yeni zehirlenenler aynı vuruşta taşımaz (salgın adım adım ilerler).
+                if (power[POISON] == MAX_POWER) {
+                    val fresh = poisonTime() - 0.01f
+                    val n = enemyCount
+                    for (i in 0 until n) {
+                        if (edying[i] > 0f || epoison[i] <= 0f || epoison[i] >= fresh) continue
+                        val t = nearestClean(ex[i], ey[i], CARRY_R + TYPES[etype[i]].radius, i)
+                        if (t >= 0) infect(t, ex[i], ey[i] - BODY_HEIGHT)
+                    }
+                }
+            }
+        }
+        for (p in 0 until MAX_PUDDLES) if (pudAge[p] < PUDDLE_TIME) pudAge[p] += dt
+        for (c in 0 until MAX_CLOUDS) if (cloudAge[c] < CLOUD_LIFE) cloudAge[c] += dt
+        for (s in 0 until MAX_SPORES) if (sporeAge[s] < SPORE_LIFE) sporeAge[s] += dt
         for (z in 0 until MAX_ZAPS) if (zapAge[z] < ZAP_LIFE) zapAge[z] += dt
         for (b in 0 until MAX_BLASTS) if (blastAge[b] < BLAST_LIFE) blastAge[b] += dt
     }
@@ -913,7 +1024,8 @@ class World(seed: Long = System.nanoTime()) {
         // Saldırı yetenekleri (seviye atlayınca seçilir). Tek tek, baştan tasarlanıyor: şimdilik Seken Yıldırım ve Aura var.
         const val BOLT = 0   // Seken Yıldırım
         const val AURA = 1   // Aura: hasar verir, can çeker
-        const val POWER_COUNT = 2
+        const val POISON = 2
+        const val POWER_COUNT = 3
         /** Son kademe: yeteneğin nihai hâli. */
         const val MAX_POWER = 6
         /** Yeteneklerin çıktığı yükseklik (kahramanın gövdesi; konum ayakların yeridir). */
@@ -948,6 +1060,30 @@ class World(seed: Long = System.nanoTime()) {
         const val BLAST_FACTOR = 1.5f
         const val BLAST_DELAY = 0.08f
         const val BLAST_LIFE = 0.8f
+        /**
+         * Veba: zehirleme aralığı, yarım saniyede hasar, zehrin süresi, bulaşma mesafesi ve ölünce kaç kişiye sıçradığı
+         * (taban + kademe başına); ilk kurbanı aradığı uzaklık; birikintinin yarıçapı ve ömrü.
+         */
+        const val POISON_EVERY = 2.6f
+        const val POISON_EVERY_STEP = 0.2f
+        const val POISON_BEAT = 0.5f
+        const val POISON_DAMAGE = 2f
+        const val POISON_DAMAGE_STEP = 1f
+        const val POISON_TIME = 3f
+        const val POISON_TIME_STEP = 0.5f
+        const val POISON_RANGE = 110f
+        const val POISON_RANGE_STEP = 15f
+        const val POISON_SPREAD = 1
+        const val POISON_REACH = 520f
+        /** Nihai vebada zehirli yaratığın yanındakine bulaştırdığı uzaklık (kendi yarıçapına eklenir). */
+        const val CARRY_R = 70f
+        const val MAX_PUDDLES = 24
+        const val PUDDLE_R = 46f
+        const val PUDDLE_TIME = 4f
+        const val MAX_CLOUDS = 16
+        const val CLOUD_LIFE = 0.7f
+        const val MAX_SPORES = 48
+        const val SPORE_LIFE = 0.4f
         /** Nihai auranın içindeki yaratıkların hız çarpanı. */
         const val AURA_SLOW = 0.55f
         /** Yıldırımın bir düşmandan ötekine sekmesi arasındaki süre (görsel). */

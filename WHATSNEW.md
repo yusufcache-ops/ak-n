@@ -1,4 +1,5 @@
-Yeteneklerin nihai hâlleri geldi.
+Yeni yetenek: Veba.
 
-- Gök Gazabı (yıldırım 6. kademe): zincirin son halkasında yıldırım patlar, çevresindekilere hasar verir ve iter
-- Kan Halesi (aura 6. kademe): auranın içindeki düşmanlar yavaşlar ve kızarır, sis yoğunlaşır
+- Veba: aralıklarla en yakın düşmanı zehirler; zehirli ölen, çevresine bulaştırır ve yerde zehir birikintisi bırakır
+- Kara Veba (6. kademe): zehirliler ölmeden de yanındakine bulaştırır
+- Kartlardaki nihai hâl açıklamaları düzeltildi

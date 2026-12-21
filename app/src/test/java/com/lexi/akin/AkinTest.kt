@@ -651,6 +651,64 @@ class AkinTest {
         assertEquals(normal * World.AURA_SLOW, slow, normal * 0.02f)
     }
 
+    @Test fun vebaZehirlerOlunceBulasirBirikintiBirakir() {
+        val w = powerWorld(World.POISON, 1)
+        w.hero.cooldown = 1e9f; w.hero.invuln = 1e9f
+        val hp = World.TYPES[World.BOSS].hp
+        // Yakındaki zayıf kurban, yanında iki dev (biri bulaşma mesafesinde, biri dışında)
+        val victim = still(w, World.BOSS, 300f, 0f); w.ehp[victim] = w.poisonDamage()
+        val near = still(w, World.BOSS, 300f + w.poisonRange() - 20f, 0f)
+        val far = still(w, World.BOSS, 300f, 1500f)
+        w.update(1f / 60f)
+        // En yakındaki zehirlenir ve aynı anda ilk zehir hasarını alır: ölür, yanındakine bulaştırır, birikinti bırakır
+        assertTrue(w.edying[victim] > 0f)
+        assertTrue(w.epoison[near] > 0f)
+        assertEquals(0f, w.epoison[far], 0f)
+        assertEquals(1, (0 until World.MAX_PUDDLES).count { w.pudAge[it] < World.PUDDLE_TIME })
+        assertEquals(1, (0 until World.MAX_CLOUDS).count { w.cloudAge[it] < World.CLOUD_LIFE })
+        // Zehir zamanla hasar verir, süresi dolunca geçer
+        // (bulaştığı vuruşta bir, yarım saniye sonra bir kez daha)
+        repeat(31) { w.update(1f / 60f) }
+        assertEquals(hp - 2 * w.poisonDamage(), w.ehp[near], 0.001f)
+        assertEquals(hp, w.ehp[far], 0f)
+        // Birikintiye basan da zehirlenir
+        val p = powerWorld(World.POISON, 1)
+        p.hero.cooldown = 1e9f; p.hero.invuln = 1e9f
+        val v2 = still(p, World.BOSS, 300f, 0f); p.ehp[v2] = p.poisonDamage()
+        p.update(1f / 60f)
+        repeat(20) { p.update(1f / 60f) }   // ölen kaldırılsın
+        val walker = still(p, World.BOSS, 300f, 0f)
+        p.epoison[walker] = 0f
+        repeat(31) { p.update(1f / 60f) }
+        assertTrue(p.ehp[walker] < hp)
+        // Kademe: daha sert, daha uzun, daha uzağa, daha çok kişiye
+        val v = powerWorld(World.POISON, 4)
+        assertTrue(v.poisonDamage() > w.poisonDamage())
+        assertTrue(v.poisonTime() > w.poisonTime())
+        assertTrue(v.poisonRange() > w.poisonRange())
+        assertTrue(v.poisonSpread() > w.poisonSpread())
+    }
+
+    @Test fun nihaiVebaOlmedenBulastirir() {
+        for (lv in intArrayOf(5, World.MAX_POWER)) {
+            val w = powerWorld(World.POISON, lv)
+            w.hero.cooldown = 1e9f; w.hero.invuln = 1e9f
+            // Yan yana üç dayanıklı dev: ilki zehirlenir, hiçbiri ölmez
+            val a = still(w, World.BOSS, 300f, 0f); val b = still(w, World.BOSS, 400f, 0f); val c = still(w, World.BOSS, 500f, 0f)
+            for (i in intArrayOf(a, b, c)) w.ehp[i] = 1e6f
+            // Yeni kurban seçilmesin diye uzakta başka temiz yaratık yok; ilk zehirlenme a'ya gider
+            w.update(1f / 60f)
+            assertTrue(w.epoison[a] > 0f)
+            assertEquals(0f, w.epoison[c], 0f)
+            // Aynı vuruşta zincirleme yok: b ancak bir sonraki vuruşta, c ondan sonrakinde
+            assertEquals(0f, w.epoison[b], 0f)
+            w.power[World.POISON] = lv   // kendiliğinden zehirleme araya girmesin diye sayaç zaten uzun
+            repeat(31) { w.update(1f / 60f) }
+            if (lv == World.MAX_POWER) { assertTrue(w.epoison[b] > 0f); assertEquals(0f, w.epoison[c], 0f) }
+            else assertEquals(0f, w.epoison[b], 0f)
+        }
+    }
+
     @Test fun auraIcindekilereHasarVerirCanCeker() {
         val w = powerWorld(World.AURA, 1)
         w.hero.invuln = 0f   // can dolu değilken çekilen can görünür

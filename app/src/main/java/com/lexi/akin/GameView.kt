@@ -173,7 +173,7 @@ class GameView(ctx: Context) : View(ctx) {
         coin = raw(R.drawable.px_coin)
         coinSmall = raw(R.drawable.px_coin_small)
         hud = raw(R.drawable.px_hud)
-        skillIcons = arrayOf(raw(R.drawable.skill_0), raw(R.drawable.skill_1))
+        skillIcons = arrayOf(raw(R.drawable.skill_0), raw(R.drawable.skill_1), raw(R.drawable.skill_2))
         potion = raw(R.drawable.px_potion)
         crow = raw(R.drawable.px_crow)
         deer = raw(R.drawable.px_deer)
@@ -194,6 +194,10 @@ class GameView(ctx: Context) : View(ctx) {
     private val arcPts = FloatArray((ARC_MAX + 2) * 4)
     private val forkPts = FloatArray(12)
     /** Yıldırım çarpan canavar kısa süre mavi-beyaz parlar. */
+    private val poisonTint = PorterDuffColorFilter(0x705FA82E, PorterDuff.Mode.SRC_ATOP)
+    /** Zehir birikintisinin çizildiği sanat pikseli çözünürlüğündeki tuval (her karede bir kez çizilir, hepsi onu kullanır). */
+    private val pudBmp: Bitmap = Bitmap.createBitmap(PUD_W, PUD_H, Bitmap.Config.ARGB_8888)
+    private val pudCanvas = Canvas(pudBmp)
     private val slowTint = PorterDuffColorFilter(0x709A1420.toInt(), PorterDuff.Mode.SRC_ATOP)
     private val shockTint = PorterDuffColorFilter(0xB0CDE9FF.toInt(), PorterDuff.Mode.SRC_ATOP)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
@@ -393,6 +397,7 @@ class GameView(ctx: Context) : View(ctx) {
         c.save()
         c.scale(ws, ws)
         drawAura(c)
+        drawPuddles(c)
         drawFallen(c)
         drawSorted(c)
         drawEffects(c)
@@ -529,6 +534,148 @@ class GameView(ctx: Context) : View(ctx) {
         c.save(); c.scale(1f / ws, 1f / ws)
         c.drawBitmap(auraBmp, null, dst, pixel)
         c.restore()
+    }
+
+    /**
+     * Zehir birikintileri (yerde, herkesin altında): kenarları ağır ağır dalgalanan koyu yeşil bir leke, içinde açık yeşil
+     * bir göz ve patlayan kabarcıklar. Belirirken büyür, biterken solar.
+     */
+    private fun drawPuddles(c: Canvas) {
+        val w = world
+        var any = false
+        for (p in 0 until World.MAX_PUDDLES) if (w.pudAge[p] < World.PUDDLE_TIME) { any = true; break }
+        if (!any) return
+        val t = windTime
+        pudBmp.eraseColor(0)
+        val a = pudCanvas
+        val cx = PUD_W / 2f; val cy = PUD_H / 2f
+        val rx = World.PUDDLE_R / 2f; val ry = rx * 0.62f
+        // Leke: çevresine dizili, soluk alıp veren öbekler
+        for (pass in 0..1) {
+            flat.color = if (pass == 0) POISON_DARK else POISON; flat.alpha = if (pass == 0) 190 else 150
+            val sc = if (pass == 0) 1f else 0.62f
+            a.drawOval(cx - rx * 0.7f * sc, cy - ry * 0.7f * sc, cx + rx * 0.7f * sc, cy + ry * 0.7f * sc, flat)
+            for (j in 0 until 7) {
+                val ang = j * (6.2832f / 7f) + 0.3f
+                val wob = 0.82f + 0.18f * sin(t * 1.7f + j * 1.9f)
+                val bx = cx + cos(ang) * rx * 0.55f * sc; val by = cy + sin(ang) * ry * 0.55f * sc
+                val br = rx * 0.42f * wob * sc
+                a.drawOval(bx - br, by - br * 0.62f, bx + br, by + br * 0.62f, flat)
+            }
+        }
+        // Kabarcıklar: büyür, patlar
+        for (j in 0 until 5) {
+            val ph = (t * (0.7f + 0.13f * j) + j * 0.37f) % 1f
+            val ang = Terrain.rand(j, (t * (0.7f + 0.13f * j) + j * 0.37f).toInt(), 121) * 6.2832f
+            val rad = Terrain.rand(j, (t * (0.7f + 0.13f * j) + j * 0.37f).toInt(), 123) * rx * 0.6f
+            val bx = Math.round(cx + cos(ang) * rad).toFloat(); val by = Math.round(cy + sin(ang) * rad * 0.62f).toFloat()
+            if (ph < 0.8f) {
+                flat.color = POISON_HOT; flat.alpha = 230
+                val sz = if (ph < 0.4f) 1f else 2f
+                a.drawRect(bx, by, bx + sz, by + sz, flat)
+            } else {
+                // Patlama: dört yana birer piksel
+                flat.color = POISON_HOT; flat.alpha = 160
+                a.drawRect(bx - 2f, by, bx - 1f, by + 1f, flat); a.drawRect(bx + 2f, by, bx + 3f, by + 1f, flat)
+                a.drawRect(bx, by - 2f, bx + 1f, by - 1f, flat)
+            }
+        }
+        flat.alpha = 255
+        pixel.colorFilter = null
+        c.save(); c.scale(1f / ws, 1f / ws)
+        for (p in 0 until World.MAX_PUDDLES) {
+            val age = w.pudAge[p]
+            if (age >= World.PUDDLE_TIME) continue
+            val x = w.pudX[p] - left; val y = w.pudY[p] - top
+            if (x < -CULL || x > wvW + CULL || y < -CULL || y > wvH + CULL) continue
+            val grow = if (age < 0.25f) 0.4f + 0.6f * age / 0.25f else 1f
+            pixel.alpha = if (age > World.PUDDLE_TIME - 0.8f) ((World.PUDDLE_TIME - age) / 0.8f * 255f).toInt() else 255
+            val px = Math.round(x * ws / k) * k.toFloat(); val py = Math.round(y * ws / k) * k.toFloat()
+            dst.set(px - PUD_W / 2f * k * grow, py - PUD_H / 2f * k * grow, px + PUD_W / 2f * k * grow, py + PUD_H / 2f * k * grow)
+            c.drawBitmap(pudBmp, null, dst, pixel)
+        }
+        c.restore()
+        pixel.alpha = 255
+    }
+
+    /**
+     * Vebanın havadaki kısmı (ekran pikseli): zehirli yaratıklardan yükselen kabarcıklar, zehirli ölenin saçtığı bulut
+     * ve zehrin yeni kurbana süzülen izi. Hepsi zamandan hesaplanır.
+     */
+    private fun drawPlague(c: Canvas) {
+        val w = world
+        val kf = k.toFloat()
+        c.save(); c.scale(1f / ws, 1f / ws)
+        val carrier = w.power[World.POISON] == World.MAX_POWER
+        // Zehirli yaratıkların üstünde yükselen kabarcıklar
+        for (i in 0 until w.enemyCount) {
+            if (w.epoison[i] <= 0f || w.edying[i] > 0f) continue
+            val x = (w.ex[i] - left) * ws; val y = (w.ey[i] - top) * ws
+            val r = World.TYPES[w.etype[i]].radius * ws
+            for (j in 0 until 5) {
+                val ph = (w.time * (0.9f + 0.1f * j) + j * 0.23f + i * 0.37f) % 1f
+                val ox = (Terrain.rand(i, j, 131) - 0.5f) * r * 1.7f + sin(ph * 6.28f + j) * 2f * kf
+                val bx = Math.round((x + ox) / kf) * kf
+                val by = Math.round((y - 12f * kf - ph * 34f * kf) / kf) * kf
+                flat.color = if (j % 2 == 0) POISON_HOT else POISON
+                flat.alpha = if (ph < 0.15f) (ph / 0.15f * 255f).toInt() else if (ph > 0.7f) ((1f - ph) / 0.3f * 255f).toInt() else 255
+                val sz = (if (ph < 0.5f) 2f else 1f) * kf
+                c.drawRect(bx, by, bx + sz, by + sz, flat)
+            }
+            // Nihai hâlde zehirli yaratık taşıyıcıdır: ayaklarının çevresinde dönen zehir zerreleri bulaşma alanını gösterir
+            if (carrier) {
+                val cr = (World.CARRY_R + World.TYPES[w.etype[i]].radius) * ws
+                for (j in 0 until 8) {
+                    val ang = j * 0.7854f + w.time * 1.6f + i
+                    val px = Math.round((x + cos(ang) * cr) / kf) * kf; val py = Math.round((y + sin(ang) * cr * 0.6f) / kf) * kf
+                    flat.color = if (j % 2 == 0) POISON else POISON_DARK; flat.alpha = 200
+                    c.drawRect(px, py, px + kf, py + kf, flat)
+                }
+            }
+        }
+        // Ölenin saçtığı bulut: dışarı açılıp yükselerek dağılan öbekler
+        for (n in 0 until World.MAX_CLOUDS) {
+            val age = w.cloudAge[n]
+            if (age >= World.CLOUD_LIFE) continue
+            val p = age / World.CLOUD_LIFE
+            val e = 1f - (1f - p) * (1f - p)
+            val x = (w.cloudX[n] - left) * ws; val y = (w.cloudY[n] - top) * ws - 14f * kf
+            for (pass in 0..1) {
+                for (j in 0 until CLOUD_PUFFS) {
+                    val ang = j * (6.2832f / CLOUD_PUFFS) + Terrain.rand(n, j, 137) * 0.6f
+                    val reach = (10f + 22f * Terrain.rand(n, j, 139)) * kf * e
+                    val px = Math.round((x + cos(ang) * reach) / kf) * kf
+                    val py = Math.round((y + sin(ang) * reach * 0.7f - 12f * kf * p) / kf) * kf
+                    val sz = Math.round((6f - 4f * p) * (0.7f + 0.6f * Terrain.rand(n, j, 141)) * (if (pass == 0) 1f else 0.5f)).coerceAtLeast(1) * kf
+                    flat.color = if (pass == 0) POISON_DARK else if (j % 3 == 0) POISON_HOT else POISON
+                    flat.alpha = ((1f - p) * (if (pass == 0) 200f else 235f)).toInt()
+                    // Artı biçimli öbek: köşeleri kırık, yuvarlağa yakın
+                    c.drawRect(px - sz, py - sz / 2f, px + sz, py + sz / 2f, flat)
+                    c.drawRect(px - sz / 2f, py - sz, px + sz / 2f, py + sz, flat)
+                }
+            }
+        }
+        // Bulaşma izi: kavis çizerek kurbana süzülen zehir damlası, arkasında kısa iz
+        for (n in 0 until World.MAX_SPORES) {
+            val age = w.sporeAge[n]
+            if (age >= World.SPORE_LIFE) continue
+            val p = age / World.SPORE_LIFE
+            val x1 = (w.sporeX1[n] - left) * ws; val y1 = (w.sporeY1[n] - top) * ws
+            val x2 = (w.sporeX2[n] - left) * ws; val y2 = (w.sporeY2[n] - top) * ws
+            val lift = hypot(x2 - x1, y2 - y1) * 0.25f
+            for (sg in 6 downTo 0) {
+                val u = (p - sg * 0.045f).coerceAtLeast(0f)
+                val e = u * u * (3f - 2f * u)
+                val sx = Math.round((x1 + (x2 - x1) * e) / kf) * kf
+                val sy = Math.round((y1 + (y2 - y1) * e - sin(e * 3.1416f) * lift) / kf) * kf
+                flat.color = if (sg == 0) POISON_HOT else if (sg < 3) POISON else POISON_DARK
+                flat.alpha = 255 - sg * 28
+                val sz = (if (sg < 2) 2f else 1f) * kf
+                c.drawRect(sx, sy, sx + sz, sy + sz, flat)
+            }
+        }
+        c.restore()
+        flat.alpha = 255
     }
 
     /**
@@ -831,6 +978,7 @@ class GameView(ctx: Context) : View(ctx) {
         // Yıldırım çarpmışsa parlar
         if (w.eshock[i] > World.SHOCK_TIME - SHOCK_GLOW && w.eshock[i] <= World.SHOCK_TIME) pixel.colorFilter = shockTint
         // Nihai auranın yavaşlattığı yaratık kana bulanmış gibi kızarır
+        else if (w.epoison[i] > 0f) pixel.colorFilter = poisonTint
         else if (w.slowed(i)) pixel.colorFilter = slowTint
         if (type == World.BAT) {
             // Yarasa yerden yukarıda kanat çırpar (gölgesi yerde)
@@ -964,6 +1112,7 @@ class GameView(ctx: Context) : View(ctx) {
         pixel.colorFilter = null
         pixel.alpha = 255
         drawMotes(c)
+        drawPlague(c)
         // Seken yıldırım: gökten ilk düşmana, oradan düşmandan düşmana kırık çizgiler; her çarptığı yerde kıvılcım patlar
         for (z in 0 until World.MAX_ZAPS) {
             val age = w.zapAge[z]
@@ -1580,11 +1729,11 @@ class GameView(ctx: Context) : View(ctx) {
         const val CARD_H = 470f
         const val CARD_GAP = 48f
         /** Saldırı yeteneklerinin adı, nihai hâlinin adı ve kartta yazanlar; World'deki yetenek sırasıyla. */
-        val POWER_NAME = arrayOf("Seken Yıldırım", "Aura")
-        val POWER_FINAL = arrayOf("Gök Gazabı", "Kan Halesi")
-        val POWER_TEXT = arrayOf("Gökten iner, düşmanlar arasında seker", "Çevrendekilere hasar verir, can çeker")
-        val POWER_UP_TEXT = arrayOf("Daha çok sekme, daha uzağa, daha sert", "Daha geniş, daha sert, daha çok can")
-        val POWER_FINAL_TEXT = arrayOf("On sekme", "En geniş, en güçlü hâli")
+        val POWER_NAME = arrayOf("Seken Yıldırım", "Aura", "Veba")
+        val POWER_FINAL = arrayOf("Gök Gazabı", "Kan Halesi", "Kara Veba")
+        val POWER_TEXT = arrayOf("Gökten iner, düşmanlar arasında seker", "Çevrendekilere hasar verir, can çeker", "Zehirler; ölen, çevresine bulaştırır")
+        val POWER_UP_TEXT = arrayOf("Daha çok sekme, daha uzağa, daha sert", "Daha geniş, daha sert, daha çok can", "Daha sert, daha uzun, daha çok bulaşır")
+        val POWER_FINAL_TEXT = arrayOf("Son halkada patlar", "İçindekiler yavaşlar", "Zehirliler ölmeden de bulaştırır")
         /** Auranın dikeydeki basıklığı (kuşbakışı zemine yatık görünsün). */
         const val AURA_SQUASH = 0.78f
         /** Aura tuvalinin kenarı (sanat pikseli): en büyük yarıçap (76) sığar. */
@@ -1597,6 +1746,13 @@ class GameView(ctx: Context) : View(ctx) {
         const val AURA_SPIN = 0.8f
         const val AURA_FLOW = 0.16f
         const val AURA_TWIST = 3.4f
+        /** Zehir birikintisi tuvalinin boyutu (sanat pikseli), zehrin renkleri ve ölüm bulutunun öbek sayısı. */
+        const val PUD_W = 56
+        const val PUD_H = 36
+        const val POISON_DARK = 0xFF1E3A16.toInt()
+        const val POISON = 0xFF5FA82E.toInt()
+        const val POISON_HOT = 0xFFC2F25A.toInt()
+        const val CLOUD_PUFFS = 11
         const val AURA_DARK = 0xFF3A060C.toInt()
         const val AURA_RED = 0xFFB0141E.toInt()
         const val AURA_HOT = 0xFFFF5A4E.toInt()
