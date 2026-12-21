@@ -1,4 +1,3 @@
-İkinci yetenek: Aura. Yıldırım sürekli açık.
+Aura küçüldü.
 
-- Aura: kahramanın çevresinde dönen kan kırmızısı dikenli halka; içindeki yaratıklara hasar verir, verdiği hasarın bir payı cana döner. Kademe atladıkça genişler ve güçlenir
-- Seken Yıldırım artık sürekli açık: kılıcın her vuruşunda gökten yıldırım iner ve düşmandan düşmana seker
+- Auranın çapı küçültüldü: 1. kademede kahramanın hemen çevresini sarar, kademe atladıkça az az genişler
