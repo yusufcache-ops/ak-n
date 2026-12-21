@@ -19,6 +19,7 @@ for f in tasarim/svg/*.svg; do
     fx_ice_ring|fx_quake_wave|fx_levelup_glow) w=512 ;;
     fx_poison_cloud) w=384 ;;
     loot_xp_small) w=48 ;;
+    ui_*) w=96 ;;
     loot_gold) w=64 ;;
     loot_*) w=96 ;;
     *) w=192 ;;

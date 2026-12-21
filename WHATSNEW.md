@@ -1,6 +1,7 @@
-Tasarım uygulandı.
+Dövüş başladı.
 
-- Yeni görseller: şövalye (duruş ve yürüyüş), çimen zemin, ağaç, kaya, çalı
-- Tasarımdaki joystick, duraklat düğmesi, Duraklatıldı ve Ayarlar pencereleri
-- Yeni yazı tipleri (Cinzel, Barlow) ve yeni uygulama ikonu
-- Uygulamadan çıkınca oyun kendiliğinden duraklar
+- İskeletler ve goblinler ekranın dışından gelip kahramana saldırır; süre ilerledikçe çoğalırlar
+- Kahraman menzile giren canavara kendiliğinden kılıç savurur
+- Can çubuğu, süre ve öldürme sayısı; can bitince "Oyun bitti" ekranı ve Tekrar oyna
+- Joystick artık sabit: hep sol altta durur
+- Hız iyileştirmeleri: görseller ekrana göre bir kez ölçeklenir, oyun sırasında bellek ayrılmaz

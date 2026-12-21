@@ -14,7 +14,7 @@ import kotlin.math.hypot
 
 class AkinTest {
     @Test fun kahramanJoystickYonundeYurur() {
-        val w = World()
+        val w = World(1)
         w.moveX = 1f
         repeat(60) { w.update(1f / 60f) }
         assertEquals(World.HERO_SPEED, w.hero.x, 1f)
@@ -24,15 +24,15 @@ class AkinTest {
     }
 
     @Test fun caprazHareketDahaHizliDegil() {
-        val w = World()
+        val w = World(1)
         w.moveX = 1f; w.moveY = 1f
         repeat(120) { w.update(1f / 120f) }
         assertEquals(World.HERO_SPEED, hypot(w.hero.x, w.hero.y), 1f)
     }
 
     @Test fun hizKareHizindanBagimsiz() {
-        val a = World().apply { moveX = 0.6f; moveY = -0.3f }
-        val b = World().apply { moveX = 0.6f; moveY = -0.3f }
+        val a = World(1).apply { moveX = 0.6f; moveY = -0.3f }
+        val b = World(1).apply { moveX = 0.6f; moveY = -0.3f }
         repeat(60) { a.update(1f / 60f) }
         repeat(120) { b.update(1f / 120f) }
         assertEquals(a.hero.x, b.hero.x, 0.5f)
@@ -40,13 +40,13 @@ class AkinTest {
     }
 
     @Test fun takilmadaKahramanIsinlanmaz() {
-        val w = World().apply { moveX = 1f }
+        val w = World(1).apply { moveX = 1f }
         w.update(5f) // 5 saniyelik donma
         assertEquals(World.HERO_SPEED * World.MAX_DT, w.hero.x, 0.01f)
     }
 
     @Test fun durancaSonYonKorunur() {
-        val w = World().apply { moveY = -1f }
+        val w = World(1).apply { moveY = -1f }
         w.update(0.016f)
         w.moveY = 0f
         w.update(0.016f)
@@ -55,36 +55,120 @@ class AkinTest {
     }
 
     @Test fun kameraKahramaniYakalar() {
-        val w = World().apply { moveX = 1f }
-        repeat(120) { w.update(1f / 60f) }
+        val w = World(1).apply { moveX = 1f }
+        repeat(60) { w.update(1f / 60f) }
         w.moveX = 0f
-        repeat(120) { w.update(1f / 60f) }
+        repeat(60) { w.update(1f / 60f) }
         assertEquals(w.hero.x, w.camX, 0.5f)
     }
 
-    @Test fun joystickOluBolgeVeSinir() {
+    @Test fun joystickSabitMerkezOluBolgeVeSinir() {
         val j = Joystick(radius = 100f, deadZone = 0.1f)
-        j.down(500f, 500f)
-        j.move(505f, 500f) // ölü bölge
+        j.setCenter(500f, 500f)
+        j.touch(505f, 500f) // ölü bölge
+        assertTrue(j.active)
         assertEquals(0f, j.x, 0f)
-        j.move(600f, 500f) // tam sağ
+        j.touch(600f, 500f) // tam sağ
         assertEquals(1f, j.x, 0.001f)
         assertEquals(0f, j.y, 0.001f)
-        j.move(900f, 500f) // dairenin dışı: yine en fazla 1, merkez parmağı izler
+        j.touch(900f, 500f) // dairenin dışı: yine en fazla 1, merkez yerinden oynamaz
         assertEquals(1f, j.x, 0.001f)
-        assertEquals(800f, j.originX, 0.001f)
-        j.move(700f, 500f) // geri gelince hemen sola döner
+        assertEquals(500f, j.centerX, 0f)
+        j.touch(400f, 500f) // merkezin solu
         assertEquals(-1f, j.x, 0.001f)
+        j.touch(800f, 800f)
+        assertEquals(1f, hypot(j.x, j.y), 0.001f)
         j.up()
         assertEquals(0f, j.x, 0f)
         assertFalse(j.active)
     }
 
-    @Test fun joystickUzunlukBiriGecmez() {
-        val j = Joystick(radius = 100f)
-        j.down(0f, 0f)
-        j.move(300f, 300f)
-        assertEquals(1f, hypot(j.x, j.y), 0.001f)
+    @Test fun canavarlarEkraninDisindaDogupYaklasir() {
+        val w = World(7)
+        repeat(240) { w.update(1f / 60f) } // 4 saniye
+        assertTrue(w.enemyCount in 1..6)
+        // Hepsi ekranın dışında doğdu ve kahramana doğru yürüyor
+        val far = hypot(w.viewW, World.VIEW_H) / 2f + World.SPAWN_MARGIN
+        for (i in 0 until w.enemyCount) {
+            val d = hypot(w.ex[i] - w.hero.x, w.ey[i] - w.hero.y)
+            assertTrue(d <= far + 1f)
+        }
+        val i0x = w.ex[0]; val i0y = w.ey[0]
+        val before = hypot(i0x - w.hero.x, i0y - w.hero.y)
+        w.update(1f / 60f)
+        assertTrue(hypot(w.ex[0] - w.hero.x, w.ey[0] - w.hero.y) < before)
+    }
+
+    @Test fun otomatikVurusMenzildekiniOldurur() {
+        val w = World(1)
+        val near = w.addEnemy(World.SKELETON, 120f, 0f)
+        w.addEnemy(World.SKELETON, -120f, 0f) // arkada: yayın dışında
+        w.addEnemy(World.SKELETON, 900f, 0f)  // menzil dışında
+        assertEquals(0, near)
+        w.hero.cooldown = 0f
+        w.update(0.001f)
+        assertEquals(1, w.kills)
+        assertTrue(w.edying[0] > 0f)
+        assertEquals(0f, w.edying[1], 0f)
+        assertEquals(0f, w.edying[2], 0f)
+        assertEquals(1f, w.hero.attackX, 0.01f)
+        // Ölüm animasyonu bitince diziden çıkar
+        w.hero.cooldown = 1e9f // bir daha vurmasın
+        w.hero.invuln = 1e9f
+        repeat(60) { w.update(World.DYING_TIME / 50f) }
+        assertEquals(2, w.enemyCount)
+        assertTrue(w.edying.take(w.enemyCount).all { it == 0f })
+    }
+
+    @Test fun goblinIkiVurustaOlurVeGeriSavrulur() {
+        val w = World(1)
+        w.addEnemy(World.GOBLIN, 100f, 0f)
+        w.hero.cooldown = 0f
+        w.update(0.001f)
+        assertEquals(0, w.kills)
+        assertTrue(w.ex[0] > 100f + World.KNOCKBACK - 2f)
+        w.hero.cooldown = 0f
+        w.update(0.001f)
+        assertEquals(1, w.kills)
+    }
+
+    @Test fun degenCanavarHasarVerirVeKahramanOlur() {
+        val w = World(1)
+        w.hero.cooldown = 1e9f // vurmasın: yalnız hasarı deniyoruz
+        w.addEnemy(World.SKELETON, 10f, 0f)
+        w.update(0.016f)
+        assertEquals(World.HERO_HP - 8f, w.hero.hp, 0.001f)
+        // Korunma süresinde yeniden hasar almaz
+        w.update(0.016f)
+        assertEquals(World.HERO_HP - 8f, w.hero.hp, 0.001f)
+        var guard = 0
+        while (!w.over && guard++ < 5000) w.update(0.05f)
+        assertTrue(w.hero.dead)
+        assertTrue(w.over)
+        assertEquals(0f, w.hero.hp, 0f)
+        // Ölünce süre durur
+        val t = w.time
+        w.update(0.05f)
+        assertEquals(t, w.time, 0f)
+    }
+
+    @Test fun canavarlarUstUsteBinmez() {
+        val w = World(1)
+        w.hero.cooldown = 1e9f
+        repeat(30) { w.addEnemy(World.SKELETON, 400f + it * 0.5f, 300f) }
+        repeat(180) { w.update(1f / 60f) }
+        var tooClose = 0
+        for (i in 0 until w.enemyCount) for (j in i + 1 until w.enemyCount)
+            if (hypot(w.ex[i] - w.ex[j], w.ey[i] - w.ey[j]) < 20f) tooClose++
+        assertEquals(0, tooClose)
+    }
+
+    @Test fun canavarSayisiSiniriAsmaz() {
+        val w = World(1)
+        repeat(World.MAX_ENEMIES + 50) { w.addEnemy(World.SKELETON, 5000f + it * 60f, 5000f) }
+        assertEquals(World.MAX_ENEMIES, w.enemyCount)
+        assertEquals(-1, w.addEnemy(World.SKELETON, 0f, 0f))
+        assertTrue(w.spawnInterval() > World.SPAWN_FAST)
     }
 
     @Test fun araziRastgeleligiSabitVeAralikta() {
