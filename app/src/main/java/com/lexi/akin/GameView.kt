@@ -38,7 +38,7 @@ class GameView(ctx: Context) : View(ctx) {
     private val stick = Joystick(radius = STICK_TRAVEL)
     private val prefs = ctx.getSharedPreferences("akin", Context.MODE_PRIVATE)
 
-    private enum class Screen { GAME, PAUSE, SETTINGS, OVER }
+    private enum class Screen { GAME, PAUSE, SETTINGS, OVER, LEVELUP }
 
     private var running = false
     private var lastNanos = 0L
@@ -70,6 +70,7 @@ class GameView(ctx: Context) : View(ctx) {
     private var fpsShown = -1
     private var fpsText = ""
     private var hpShown = -1
+    private var maxShown = -1
     private var hpText = ""
     private var secShown = -1
     private var timeText = ""
@@ -108,6 +109,8 @@ class GameView(ctx: Context) : View(ctx) {
     private lateinit var coinSmall: Bitmap
     /** Sol üstteki birleşik gösterge: portre + can ve ruh çubuklarının çerçevesi tek görsel (PixelLab). */
     private lateinit var hud: Bitmap
+    /** Yetenek simgeleri, World'deki yetenek sırasıyla. */
+    private lateinit var skillIcons: Array<Bitmap>
     private lateinit var potion: Bitmap
     private lateinit var crow: Bitmap
     private lateinit var deer: Bitmap
@@ -155,6 +158,10 @@ class GameView(ctx: Context) : View(ctx) {
         coin = raw(R.drawable.px_coin)
         coinSmall = raw(R.drawable.px_coin_small)
         hud = raw(R.drawable.px_hud)
+        skillIcons = arrayOf(
+            raw(R.drawable.skill_0), raw(R.drawable.skill_1), raw(R.drawable.skill_2), raw(R.drawable.skill_3),
+            raw(R.drawable.skill_4), raw(R.drawable.skill_5), raw(R.drawable.skill_6), raw(R.drawable.skill_7),
+        )
         potion = raw(R.drawable.px_potion)
         crow = raw(R.drawable.px_crow)
         deer = raw(R.drawable.px_deer)
@@ -188,6 +195,7 @@ class GameView(ctx: Context) : View(ctx) {
     private val rowFps = RectF()
     private val btnUpdate = RectF()
     private val btnAgain = RectF()
+    private val cards = Array(3) { RectF() }
 
     // Derinlik sırası: kahraman, canavarlar ve süsler y'ye göre sıralanıp çizilir (aşağıdaki öndedir)
     private val drawKey = FloatArray(World.MAX_ENEMIES + MAX_PROPS + World.MAX_CRITTERS + 1)
@@ -221,6 +229,8 @@ class GameView(ctx: Context) : View(ctx) {
             Screen.PAUSE -> Screen.GAME
             Screen.SETTINGS -> Screen.PAUSE
             Screen.OVER -> Screen.OVER
+            // Yetenek seçmeden çıkılmaz
+            Screen.LEVELUP -> Screen.LEVELUP
         }
         releaseStick()
         return true
@@ -310,6 +320,12 @@ class GameView(ctx: Context) : View(ctx) {
                 btnSettings.contains(x, y) -> screen = Screen.SETTINGS
             }
             Screen.OVER -> if (btnAgain.contains(x, y)) newGame()
+            Screen.LEVELUP -> for (j in 0 until world.offerCount) if (cards[j].contains(x, y)) {
+                world.pick(j)
+                // Bir kerede birden çok seviye atlandıysa pencere yeni seçeneklerle açık kalır
+                if (world.pendingChoices == 0) screen = Screen.GAME
+                break
+            }
             Screen.SETTINGS -> when {
                 btnClose.contains(x, y) -> screen = Screen.PAUSE
                 rowFps.contains(x, y) -> {
@@ -337,6 +353,7 @@ class GameView(ctx: Context) : View(ctx) {
             windTime += dt.coerceAtMost(World.MAX_DT)
             world.update(dt)
             if (world.over) { screen = Screen.OVER; releaseStick() }
+            else if (world.pendingChoices > 0) { screen = Screen.LEVELUP; releaseStick() }
         }
 
         fpsFrames++; fpsTime += dt
@@ -368,6 +385,7 @@ class GameView(ctx: Context) : View(ctx) {
             Screen.PAUSE -> drawPause(c)
             Screen.SETTINGS -> drawSettings(c)
             Screen.OVER -> drawOver(c)
+            Screen.LEVELUP -> drawLevelUp(c)
             Screen.GAME -> {}
         }
         c.restore()
@@ -770,7 +788,7 @@ class GameView(ctx: Context) : View(ctx) {
         pixel.colorFilter = null; pixel.alpha = 255
         dst.set(pl, gy, pl + hud.width * BAR, gy + hud.height * BAR)
         c.drawBitmap(hud, null, dst, pixel)
-        barFill(c, pl, gy + HP_ROW * BAR, HP_L, HP_R, w.hero.hp / World.HERO_HP, HP_LIGHT, HP_RED, HP_DEEP)
+        barFill(c, pl, gy + HP_ROW * BAR, HP_L, HP_R, w.hero.hp / w.maxHp, HP_LIGHT, HP_RED, HP_DEEP)
         barFill(c, pl, gy + XP_ROW * BAR, XP_L, XP_R, w.xp / w.xpNeed().toFloat(), SOUL_LIGHT, SOUL, SOUL_DEEP)
         // Çubuklar ince: değerler çubukların üstüne, sağ uçlarına yaslı yazılır
         font(pxMed, 26f, CREAM, Paint.Align.RIGHT)
@@ -837,7 +855,8 @@ class GameView(ctx: Context) : View(ctx) {
     private fun refreshStats() {
         val w = world
         val hp = ceil(w.hero.hp).toInt()
-        if (hp != hpShown) { hpShown = hp; hpText = "$hp / ${World.HERO_HP.toInt()}" }
+        val max = w.maxHp.toInt()
+        if (hp != hpShown || max != maxShown) { hpShown = hp; maxShown = max; hpText = "$hp / $max" }
         val sec = w.time.toInt()
         if (sec != secShown) { secShown = sec; timeText = clock(sec) }
         if (w.kills != killsShown) { killsShown = w.kills; killsText = w.kills.toString() }
@@ -933,6 +952,53 @@ class GameView(ctx: Context) : View(ctx) {
         }
         font(pxBold, size, if (primary) BG else CREAM, Paint.Align.CENTER, spacing = 0.08f)
         c.drawText(label, r.centerX(), r.centerY() + size * 0.34f, text)
+    }
+
+    /**
+     * Seviye atlama: üç yetenek kartından biri seçilir (dokunarak). Kartta simge, ad, ne yaptığı ve kademe noktaları vardır;
+     * dolu noktalar eldeki kademeyi, yanıp sönmeyen açık renkli nokta bu seçimle gelecek olanı gösterir.
+     */
+    private fun drawLevelUp(c: Canvas) {
+        val w = world
+        flat.color = DIM
+        c.drawRect(0f, 0f, viewW, UI_H, flat)
+        font(pxBold, 72f, GOLD, Paint.Align.CENTER, spacing = 0.06f)
+        shadowText(c, "SEVİYE ${w.level}", viewW / 2f, 190f, 4f)
+        font(pxMed, 32f, CREAM, Paint.Align.CENTER)
+        shadowText(c, "Bir yetenek seç", viewW / 2f, 246f, 2f)
+
+        val n = w.offerCount
+        val total = n * CARD_W + (n - 1) * CARD_GAP
+        var x = (viewW - total) / 2f
+        val top = 310f
+        for (j in 0 until n) {
+            val k = w.offer[j]
+            val r = cards[j]
+            r.set(x, top, x + CARD_W, top + CARD_H)
+            box(c, x, top + 14f, x + CARD_W, top + CARD_H + 14f, PANEL_SHADOW)
+            box(c, x, top, x + CARD_W, top + CARD_H, PANEL, GOLD)
+            // Simge: koyu bir yuvanın içinde
+            val ic = 192f
+            val ix = x + (CARD_W - ic) / 2f; val iy = top + 44f
+            box(c, ix - 18f, iy - 18f, ix + ic + 18f, iy + ic + 18f, INK, GOLD_DARK)
+            pixel.colorFilter = null; pixel.alpha = 255
+            dst.set(ix, iy, ix + ic, iy + ic)
+            c.drawBitmap(skillIcons[k], null, dst, pixel)
+            font(pxBold, 40f, CREAM, Paint.Align.CENTER)
+            c.drawText(SKILL_NAME[k], x + CARD_W / 2f, top + 322f, text)
+            font(pxReg, 28f, MUTED, Paint.Align.CENTER)
+            c.drawText(SKILL_TEXT[k], x + CARD_W / 2f, top + 368f, text)
+            // Kademe noktaları
+            val dot = 22f; val gap = 12f
+            var dx = x + (CARD_W - (World.MAX_SKILL * dot + (World.MAX_SKILL - 1) * gap)) / 2f
+            for (m in 0 until World.MAX_SKILL) {
+                flat.color = if (m < w.skill[k]) GOLD else if (m == w.skill[k]) GOLD_LIGHT else INK
+                c.drawRect(dx, top + 404f, dx + dot, top + 404f + dot, flat)
+                if (m > w.skill[k]) { flat.color = GOLD_DARK; c.drawRect(dx, top + 404f + dot - 4f, dx + dot, top + 404f + dot, flat) }
+                dx += dot + gap
+            }
+            x += CARD_W + CARD_GAP
+        }
     }
 
     private fun drawPause(c: Canvas) {
@@ -1095,6 +1161,15 @@ class GameView(ctx: Context) : View(ctx) {
         const val HP_LIGHT = 0xFFE8695C.toInt()
         const val HP_DEEP = 0xFF8C2824.toInt()
         const val BAR_GLINT = 0x66FFFFFF
+        const val CARD_W = 440f
+        const val CARD_H = 470f
+        const val CARD_GAP = 48f
+        /** Yeteneklerin adı ve kartta yazan etkisi, World'deki yetenek sırasıyla. */
+        val SKILL_NAME = arrayOf("Keskin Kılıç", "Hızlı Savuruş", "Çevik Adımlar", "Demir Beden", "Geniş Yay", "Ruh Çağrısı", "Can Çalma", "Yenilenme")
+        val SKILL_TEXT = arrayOf(
+            "+%25 hasar", "%12 daha sık vuruş", "+%8 yürüme hızı", "+20 en yüksek can",
+            "+%12 menzil, geniş yay", "+%40 toplama menzili", "Öldürme başına +1 can", "Saniyede +0,4 can",
+        )
         const val BAR_SHADE = 0x40000000
         /** Göstergede bir sanat pikselinin arayüz birimi (1440p ekranda tam 3 ekran pikseli). */
         const val BAR = 2.25f

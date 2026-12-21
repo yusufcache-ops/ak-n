@@ -527,4 +527,74 @@ class AkinTest {
         repeat(70) { v.update(1f / 60f) }
         assertEquals(World.HERO_HP - World.TYPES[World.GIANT].damage, v.hero.hp, 0f)
     }
+
+    private fun levelUp(w: World) {
+        val before = w.level
+        var guard = 0
+        while (w.level == before && guard++ < 200) { w.addLoot(World.SOUL, w.hero.x + 5f, w.hero.y); w.update(1f / 60f) }
+    }
+
+    @Test fun seviyeAtlayincaUcFarkliYetenekSunulur() {
+        val w = World(12)
+        w.hero.cooldown = 1e9f; w.hero.invuln = 1e9f
+        assertEquals(0, w.pendingChoices)
+        levelUp(w)
+        assertEquals(1, w.pendingChoices)
+        assertEquals(3, w.offerCount)
+        assertEquals(3, setOf(w.offer[0], w.offer[1], w.offer[2]).size)
+        for (j in 0..2) assertTrue(w.offer[j] in 0 until World.SKILL_COUNT)
+        val k = w.offer[1]
+        w.pick(1)
+        assertEquals(1, w.skill[k])
+        assertEquals(0, w.pendingChoices)
+        assertEquals(0, w.offerCount)
+        // Bekleyen seçim yokken seçim yapılamaz
+        w.pick(0)
+        assertEquals(1, w.skill.sum())
+    }
+
+    @Test fun yeteneklerEtkisiniGosterir() {
+        val w = World(13)
+        fun take(k: Int) {
+            w.hero.cooldown = 1e9f; w.hero.invuln = 1e9f
+            // İstenen yetenek sunulana kadar seviye atla (sunulmayanlarda ilk seçenek alınır)
+            var guard = 0
+            while (guard++ < 400) {
+                levelUp(w)
+                val slot = (0 until w.offerCount).firstOrNull { w.offer[it] == k }
+                if (slot != null) { w.pick(slot); return }
+                // İstenmeyeni almamak için: sunulanlardan istenmeyen birini al ama etkisini sayma
+                w.pick(0)
+            }
+            error("yetenek sunulmadı")
+        }
+        val d0 = w.damage(); val i0 = w.attackInterval(); val s0 = w.heroSpeed(); val r0 = w.attackRange(); val m0 = w.magnetRange(); val a0 = w.attackArcCos()
+        take(World.SKILL_HEALTH)
+        assertTrue(w.maxHp >= World.HERO_HP + World.HEALTH_STEP)
+        take(World.SKILL_DAMAGE); assertTrue(w.damage() > d0)
+        take(World.SKILL_HASTE); assertTrue(w.attackInterval() < i0)
+        take(World.SKILL_SPEED); assertTrue(w.heroSpeed() > s0)
+        take(World.SKILL_REACH); assertTrue(w.attackRange() > r0); assertTrue(w.attackArcCos() < a0)
+        take(World.SKILL_MAGNET); assertTrue(w.magnetRange() > m0)
+        // Hiçbir yetenek son kademeyi geçmez; vuruş aralığı animasyondan kısa olmaz
+        for (k in 0 until World.SKILL_COUNT) assertTrue(w.skill[k] <= World.MAX_SKILL)
+        assertTrue(w.attackInterval() > World.ATTACK_ANIM)
+    }
+
+    @Test fun yenilenmeVeCanCalmaIyilestirir() {
+        val w = World(14)
+        w.hero.cooldown = 1e9f; w.hero.invuln = 1e9f
+        w.skill[World.SKILL_REGEN] = 2
+        w.hero.hp = 50f
+        repeat(60) { w.update(1f / 60f) }
+        assertEquals(50f + 2 * World.REGEN_STEP, w.hero.hp, 0.05f)
+        w.skill[World.SKILL_REGEN] = 0
+        w.skill[World.SKILL_LIFESTEAL] = 3
+        val hp = w.hero.hp
+        w.addEnemy(World.SKELETON, 90f, 0f)
+        w.hero.cooldown = 0f
+        repeat(15) { w.update(1f / 60f) }
+        assertEquals(1, w.kills)
+        assertEquals(hp + 3f, w.hero.hp, 0.001f)
+    }
 }

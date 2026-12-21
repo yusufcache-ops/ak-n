@@ -109,3 +109,12 @@ for y in range(hud.height):
             px[x, y] = q if q[3] else (11, 18, 14, 255)
 hud.save(os.path.join(CIKTI, 'px_hud.png'))
 print('px_hud', hud.size)
+
+# Yetenek simgeleri (tasarim/pixellab/yetenek/<n>.png, World'deki yetenek sırasıyla): 32x32 tuvalde ortalanır.
+for f in sorted(os.listdir(os.path.join(SRC, 'yetenek'))):
+    im = Image.open(os.path.join(SRC, 'yetenek', f)).convert('RGBA')
+    im = im.crop(im.getbbox())
+    out = Image.new('RGBA', (32, 32), (0, 0, 0, 0))
+    out.paste(im, ((32 - im.width) // 2, (32 - im.height) // 2))
+    out.save(os.path.join(CIKTI, 'skill_' + f))
+print('skill', len(os.listdir(os.path.join(SRC, 'yetenek'))))

@@ -1,5 +1,5 @@
-Üç yeni yaratık.
+Seviye atlayınca yetenek seçimi.
 
-- Yarasa sürüsü (küçük, pasif): arada bir 8-12 yarasa ekrandan geçer; saldırmaz, vurulursa tek vuruşta ölür ve ruh bırakır
-- Leş kurdu (alçak, hızlı): 3-4'lü sürüyle gelir, yanlardan dolanarak yaklaşıp ısırır
-- Mezar devi (iri): yavaş ve çok canlı, iki yumruğuyla ağır vurur; can çubuğu vardır, bol ruh ve sikke bırakır
+- Ruh çubuğu dolunca oyun durur, üç yetenek kartından biri seçilir
+- Sekiz yetenek, her biri 5 kademe: Keskin Kılıç, Hızlı Savuruş, Çevik Adımlar, Demir Beden, Geniş Yay, Ruh Çağrısı, Can Çalma, Yenilenme
+- Kartta simge, etki ve kademe noktaları görünür

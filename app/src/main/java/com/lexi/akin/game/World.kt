@@ -132,6 +132,59 @@ class World(seed: Long = System.nanoTime()) {
     var coins = 0
         private set
 
+    // Yetenekler: her seviye atlayışta üç seçenekten biri alınır; her yetenek [MAX_SKILL] kademeye kadar yükselir
+    /** Yeteneklerin kademesi ([SKILL_DAMAGE] ... sırasıyla), 0 = alınmamış. */
+    val skill = IntArray(SKILL_COUNT)
+    /** Seçilmeyi bekleyen yetenek sayısı (> 0 iken oyun ekranı seçim penceresini açar ve dünyayı durdurur). */
+    var pendingChoices = 0
+        private set
+    /** Sunulan seçenekler: ilk [offerCount] tanesi geçerlidir. */
+    val offer = IntArray(3)
+    var offerCount = 0
+        private set
+    /** Kahramanın en yüksek canı (Demir Beden artırır). */
+    var maxHp = HERO_HP
+        private set
+
+    fun damage(): Float = ATTACK_DAMAGE * (1f + 0.25f * skill[SKILL_DAMAGE])
+    fun attackInterval(): Float {
+        var t = ATTACK_INTERVAL
+        repeat(skill[SKILL_HASTE]) { t *= 0.88f }
+        return t.coerceAtLeast(ATTACK_ANIM + 0.02f)
+    }
+    fun heroSpeed(): Float = HERO_SPEED * (1f + 0.08f * skill[SKILL_SPEED])
+    fun attackRange(): Float = ATTACK_RANGE * (1f + 0.12f * skill[SKILL_REACH])
+    /** Yayın yarı açısının kosinüsü: Geniş Yay her kademede 6 derece açar (75 dereceden başlar). */
+    fun attackArcCos(): Float = cos((75f + 6f * skill[SKILL_REACH]) * PI.toFloat() / 180f)
+    fun magnetRange(): Float = MAGNET_RANGE * (1f + 0.4f * skill[SKILL_MAGNET])
+
+    /** Üç farklı, henüz son kademeye gelmemiş yetenek sunar (kalan azsa daha az). */
+    private fun rollOffer() {
+        offerCount = 0
+        var free = 0
+        for (k in 0 until SKILL_COUNT) if (skill[k] < MAX_SKILL) free++
+        while (offerCount < 3 && offerCount < free) {
+            val k = rng.nextInt(SKILL_COUNT)
+            if (skill[k] >= MAX_SKILL) continue
+            var dup = false
+            for (j in 0 until offerCount) if (offer[j] == k) dup = true
+            if (dup) continue
+            offer[offerCount++] = k
+        }
+        // Hepsi son kademedeyse seçilecek bir şey kalmamıştır
+        if (offerCount == 0) pendingChoices = 0
+    }
+
+    /** Sunulan [slot]. seçeneği alır. Bekleyen başka seçim varsa yenileri sunulur. */
+    fun pick(slot: Int) {
+        if (pendingChoices <= 0 || slot !in 0 until offerCount) return
+        val k = offer[slot]
+        skill[k]++
+        if (k == SKILL_HEALTH) { maxHp += HEALTH_STEP; hero.hp = min(maxHp, hero.hp + HEALTH_STEP) }
+        pendingChoices--
+        if (pendingChoices > 0) rollOffer() else offerCount = 0
+    }
+
     // Pasif yaratıklar: arada bir sürü hâlinde ekrandan geçer (kargalar uçar, geyikler koşar); zarar vermez, zarar görmez
     val critX = FloatArray(MAX_CRITTERS)
     val critY = FloatArray(MAX_CRITTERS)
@@ -160,6 +213,8 @@ class World(seed: Long = System.nanoTime()) {
             if (h.deadTime >= DEATH_DELAY) over = true
         } else {
             time += dt
+            // Yenilenme: zamanla can dolar
+            if (skill[SKILL_REGEN] > 0 && h.hp < maxHp) h.hp = min(maxHp, h.hp + REGEN_STEP * skill[SKILL_REGEN] * dt)
             moveHero(dt)
             spawn(dt)
         }
@@ -188,8 +243,9 @@ class World(seed: Long = System.nanoTime()) {
         if (len > 1f) { mx /= len; my /= len }
         h.moving = len > 0.001f
         if (h.moving) {
-            h.x += mx * HERO_SPEED * dt
-            h.y += my * HERO_SPEED * dt
+            val sp = heroSpeed()
+            h.x += mx * sp * dt
+            h.y += my * sp * dt
             Terrain.push(h.x, h.y, HERO_FOOT)
             h.x = Terrain.outX; h.y = Terrain.outY
             h.faceX = moveX / len
@@ -486,16 +542,24 @@ class World(seed: Long = System.nanoTime()) {
             val dx = h.x - lootX[i]
             val dy = h.y - lootY[i]
             val d2 = dx * dx + dy * dy
-            if (d2 > MAGNET_RANGE * MAGNET_RANGE) continue
+            val mr = magnetRange()
+            if (d2 > mr * mr) continue
             // Can doluyken iksir yerde kalır (boşa gitmesin)
-            if (lootKind[i] == POTION && h.hp >= HERO_HP) continue
+            if (lootKind[i] == POTION && h.hp >= maxHp) continue
             val d = sqrt(d2)
             if (d <= PICKUP_RANGE) {
                 lootLive[i] = false
                 when (lootKind[i]) {
-                    SOUL -> { xp++; if (xp >= xpNeed()) { xp -= xpNeed(); level++ } }
+                    SOUL -> {
+                        xp++
+                        if (xp >= xpNeed()) {
+                            xp -= xpNeed(); level++
+                            pendingChoices++
+                            if (offerCount == 0) rollOffer()
+                        }
+                    }
                     COIN -> coins++
-                    else -> h.hp = min(HERO_HP, h.hp + POTION_HEAL)
+                    else -> h.hp = min(maxHp, h.hp + POTION_HEAL)
                 }
                 continue
             }
@@ -590,14 +654,14 @@ class World(seed: Long = System.nanoTime()) {
             val d = hypot(ex[i] - h.x, ey[i] - h.y) - TYPES[etype[i]].radius
             if (d < bestD) { bestD = d; best = i }
         }
-        if (best < 0 || bestD > ATTACK_RANGE) return
+        if (best < 0 || bestD > attackRange()) return
 
         val tx = ex[best] - h.x
         val ty = ey[best] - h.y
         val tl = hypot(tx, ty)
         if (tl > 0.001f) { h.attackX = tx / tl; h.attackY = ty / tl }
         h.attackTime = 0f
-        h.cooldown = ATTACK_INTERVAL
+        h.cooldown = attackInterval()
         h.hitPending = true
         h.dir = dir8(h.attackX, h.attackY)
     }
@@ -605,19 +669,22 @@ class World(seed: Long = System.nanoTime()) {
     /** Kılıç değdi: vuruş yönündeki yayda ve menzilde olan herkes hasar alır. */
     private fun strike() {
         val h = hero
+        val range = attackRange(); val arc = attackArcCos(); val dmg = damage()
         for (i in 0 until enemyCount) {
             if (edying[i] > 0f) continue
             val dx = ex[i] - h.x
             val dy = ey[i] - h.y
             val d = hypot(dx, dy)
-            if (d - TYPES[etype[i]].radius > ATTACK_RANGE) continue
+            if (d - TYPES[etype[i]].radius > range) continue
             // Yayın içinde mi: vuruş yönüyle arasındaki açı (çok yakındakiler her zaman içinde)
-            if (d > HERO_RADIUS && (dx * h.attackX + dy * h.attackY) / d < ATTACK_ARC_COS) continue
-            ehp[i] -= ATTACK_DAMAGE
+            if (d > HERO_RADIUS && (dx * h.attackX + dy * h.attackY) / d < arc) continue
+            ehp[i] -= dmg
             spark(ex[i], ey[i] - 30f)
             if (ehp[i] <= 0f) {
                 edying[i] = DYING_TIME
                 kills++
+                // Can Çalma: her öldürme biraz can verir
+                if (skill[SKILL_LIFESTEAL] > 0) h.hp = min(maxHp, h.hp + skill[SKILL_LIFESTEAL])
                 dropLoot(i)
             } else if (d > 0.001f && etype[i] != BOSS && etype[i] != GIANT) {
                 // Ölmeyen geri savrulur (boss ve dev yerinden oynamaz)
@@ -675,6 +742,19 @@ class World(seed: Long = System.nanoTime()) {
         const val SHOT_HIT = 30f
         /** Menzilin biraz dışına çıkan kahramana da atış yapılır. */
         const val SHOT_SLACK = 60f
+
+        const val SKILL_DAMAGE = 0     // Keskin Kılıç: +%25 hasar
+        const val SKILL_HASTE = 1      // Hızlı Savuruş: vuruş aralığı %12 kısalır
+        const val SKILL_SPEED = 2      // Çevik Adımlar: +%8 hız
+        const val SKILL_HEALTH = 3     // Demir Beden: +20 en yüksek can
+        const val SKILL_REACH = 4      // Geniş Yay: +%12 menzil, daha geniş yay
+        const val SKILL_MAGNET = 5     // Ruh Çağrısı: +%40 toplama menzili
+        const val SKILL_LIFESTEAL = 6  // Can Çalma: öldürme başına +1 can
+        const val SKILL_REGEN = 7      // Yenilenme: saniyede +0,4 can
+        const val SKILL_COUNT = 8
+        const val MAX_SKILL = 5
+        const val HEALTH_STEP = 20f
+        const val REGEN_STEP = 0.4f
 
         const val SOUL = 0
         const val COIN = 1
