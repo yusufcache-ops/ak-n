@@ -534,17 +534,18 @@ class AkinTest {
         while (w.level == before && guard++ < 200) { w.addLoot(World.SOUL, w.hero.x + 5f, w.hero.y); w.update(1f / 60f) }
     }
 
-    @Test fun seviyeAtlayincaUcFarkliYetenekSunulur() {
+    @Test fun seviyeAtlayincaYetenekSunulur() {
         val w = World(12)
         w.hero.cooldown = 1e9f; w.hero.invuln = 1e9f
         assertEquals(0, w.pendingChoices)
         levelUp(w)
         assertEquals(1, w.pendingChoices)
-        assertEquals(3, w.offerCount)
-        assertEquals(3, setOf(w.offer[0], w.offer[1], w.offer[2]).size)
-        for (j in 0..2) assertTrue(w.offer[j] in 0 until World.POWER_COUNT)
-        val k = w.offer[1]
-        w.pick(1)
+        // Sunulanlar birbirinden farklıdır ve en çok üç tanedir (şimdilik tek yetenek var)
+        assertEquals(minOf(3, World.POWER_COUNT), w.offerCount)
+        assertEquals(w.offerCount, (0 until w.offerCount).map { w.offer[it] }.toSet().size)
+        for (j in 0 until w.offerCount) assertTrue(w.offer[j] in 0 until World.POWER_COUNT)
+        val k = w.offer[0]
+        w.pick(0)
         assertEquals(1, w.power[k])
         assertEquals(0, w.pendingChoices)
         assertEquals(0, w.offerCount)
@@ -559,7 +560,7 @@ class AkinTest {
         var guard = 0
         while (w.power.sum() < World.POWER_COUNT * World.MAX_POWER && guard++ < 200) {
             w.hero.hp = w.maxHp
-            for (i in 0 until w.enemyCount) w.ex[i] = 1e7f   // yetenekler denemeyi etkilemesin: canavarlar uzakta
+            for (i in 0 until w.enemyCount) w.ex[i] = 1e7f   // canavarlar denemeyi etkilemesin
             levelUp(w)
             while (w.pendingChoices > 0) w.pick(0)
         }
@@ -568,7 +569,6 @@ class AkinTest {
         levelUp(w)
         assertEquals(0, w.pendingChoices)
         assertEquals(0, w.offerCount)
-        assertEquals(8, w.orbitCount())
     }
 
     /** Tek yetenekle, vuruşu kapalı bir dünya; canavarlar yerinde dursun diye sersemletilir. */
@@ -580,106 +580,34 @@ class AkinTest {
     }
     private fun still(w: World, type: Int, x: Float, y: Float): Int { val i = w.addEnemy(type, x, y); w.estun[i] = 1e9f; return i }
 
-    @Test fun donenKiliclarDegdigineVurur() {
-        val w = powerWorld(World.ORBIT, 1)
-        assertEquals(1, w.orbitCount())
-        still(w, World.GHOUL, World.ORBIT_R, 0f)
-        val far = still(w, World.GHOUL, 600f, 0f)
-        repeat(130) { w.update(1f / 60f) }   // bir turdan fazla
-        assertTrue(w.ehp[0] < World.TYPES[World.GHOUL].hp)
-        assertEquals(World.TYPES[World.GHOUL].hp, w.ehp[far], 0f)
-        w.power[World.ORBIT] = 4
-        assertEquals(4, w.orbitCount())
-    }
-
-    @Test fun ruhKuresiEnYakinaGiderNihaiHaldePatlar() {
-        val w = powerWorld(World.ORB, 1)
-        still(w, World.SKELETON, 300f, 0f)
-        repeat(60) { w.update(1f / 60f) }
-        assertEquals(1, w.kills)
-        // Menzilde düşman yokken küre atılmaz
-        repeat(120) { w.update(1f / 60f) }
-        assertEquals(0, (0 until World.MAX_BOLTS).count { w.boltLife[it] > 0f })
-        // Nihai hâl: vurduğunun yanındaki de patlamadan hasar alır
-        val v = powerWorld(World.ORB, World.MAX_POWER)
-        still(v, World.GHOUL, 300f, 0f)
-        val side = still(v, World.BOSS, 300f, 90f)
-        var guard = 0
-        while (v.ehp[side] == World.TYPES[World.BOSS].hp && guard++ < 240) v.update(1f / 60f)
-        assertTrue(v.ehp[side] < World.TYPES[World.BOSS].hp)
-        assertTrue((0 until World.MAX_BOOMS).any { v.boomAge[it] < World.BOOM_LIFE })
-    }
-
-    @Test fun simsekMenzildekineDuserNihaiHaldeSicrar() {
+    @Test fun yildirimKilictanCikipDusmanlarArasindaSeker() {
         val w = powerWorld(World.BOLT, 1)
-        still(w, World.BOSS, 200f, 0f)
-        still(w, World.BOSS, 2000f, 0f)
+        // Dört dev art arda dizili: ilki kılıç menzilinde, diğerleri sekme mesafesinde
+        for (j in 0..3) still(w, World.BOSS, 100f + j * 150f, 0f)
+        val far = still(w, World.BOSS, 100f, 900f)
+        val hp = World.TYPES[World.BOSS].hp
+        // Yetenek alınınca kılıç yüklüdür: ilk vuruşta zincir çıkar (değdiği düşman + 1. kademede 2 sekme)
         w.update(1f / 60f)
-        assertTrue((0 until World.MAX_ZAPS).any { w.zapAge[it] < World.ZAP_LIFE })
-        repeat(20) { w.update(1f / 60f) }
-        assertEquals(World.TYPES[World.BOSS].hp - (World.BOLT_DAMAGE + World.BOLT_DAMAGE_STEP), w.ehp[0], 0.001f)
-        assertEquals(World.TYPES[World.BOSS].hp, w.ehp[1], 0f)
-        val v = powerWorld(World.BOLT, World.MAX_POWER)
-        for (j in 0..3) still(v, World.BOSS, 200f + j * 70f, 0f)
-        v.update(1f / 60f)
-        // Zincir: dördü de birbirine sıçrama menzilinde, hepsi vurulur
-        for (j in 0..3) assertTrue("halka $j", v.ehp[j] < World.TYPES[World.BOSS].hp)
-        assertEquals(3, (0 until World.MAX_ZAPS).count { v.zapAge[it] < World.ZAP_LIFE && v.zapChain[it] })
-    }
-
-    @Test fun sarsintiCevreyeVururIterNihaiHaldeSersemletir() {
-        val w = powerWorld(World.QUAKE, 1)
-        val near = w.addEnemy(World.GHOUL, 120f, 0f)
-        val far = still(w, World.GHOUL, 900f, 0f)
-        w.update(1f / 60f)
-        assertTrue(w.ehp[near] < World.TYPES[World.GHOUL].hp)
-        assertTrue(w.ex[near] > 150f)
-        assertEquals(World.TYPES[World.GHOUL].hp, w.ehp[far], 0f)
-        val v = powerWorld(World.QUAKE, World.MAX_POWER)
-        val b = v.addEnemy(World.BOSS, 200f, 0f)
-        repeat(60) { v.update(1f / 60f) }
-        // Üç halka: üç kez hasar; sersemlediği için yerinden kıpırdamadı
-        val dmg = World.QUAKE_DAMAGE + World.QUAKE_DAMAGE_STEP * World.MAX_POWER
-        assertEquals(World.TYPES[World.BOSS].hp - 3 * dmg, v.ehp[b], 0.001f)
-        assertEquals(200f, v.ex[b], 3f)
-    }
-
-    @Test fun haleIcindekilereHasarVerirNihaiHaldeYavaslatir() {
-        val w = powerWorld(World.AURA, 2)
-        still(w, World.BOSS, w.auraRadius() - 10f, 0f)
-        still(w, World.BOSS, w.auraRadius() + 120f, 0f)
-        repeat(61) { w.update(1f / 60f) }
-        assertTrue(w.ehp[0] < World.TYPES[World.BOSS].hp)
-        assertEquals(World.TYPES[World.BOSS].hp, w.ehp[1], 0f)
-        // Nihai hâl: alandaki düşman daha yavaş yürür
-        fun walked(level: Int): Float {
-            val v = powerWorld(World.AURA, level)
-            v.addEnemy(World.GIANT, 260f, 0f)
-            repeat(30) { v.update(1f / 60f) }
-            return 260f - v.ex[0]
-        }
-        assertTrue(walked(World.MAX_POWER) < walked(0) * 0.7f)
-    }
-
-    @Test fun baltaGidipDonerNihaiHaldeSurekliDoner() {
-        val w = powerWorld(World.AXE, 1)
-        w.hero.faceX = 1f; w.hero.faceY = 0f
-        still(w, World.GHOUL, 200f, 0f)
-        still(w, World.GHOUL, -200f, 0f)
-        w.update(1f / 60f)
-        assertEquals(1, (0 until World.MAX_BOLTS).count { w.boltLife[it] > 0f && w.boltKind[it] == World.AXE })
-        var maxX = 0f
-        repeat(110) { w.update(1f / 60f); for (b in 0 until World.MAX_BOLTS) if (w.boltLife[b] > 0f) maxX = maxOf(maxX, w.boltX[b]) }
-        // Menzili kadar gitti, döndü ve yakalandı; yalnız önündekine vurdu
-        assertEquals(World.AXE_REACH + World.AXE_REACH_STEP, maxX, 14f)
-        assertEquals(0, (0 until World.MAX_BOLTS).count { w.boltLife[it] > 0f })
-        assertTrue(w.ehp[0] < World.TYPES[World.GHOUL].hp)
-        assertEquals(World.TYPES[World.GHOUL].hp, w.ehp[1], 0f)
-        val v = powerWorld(World.AXE, World.MAX_POWER)
-        still(v, World.BOSS, 175f, 0f)
-        repeat(240) { v.update(1f / 60f) }
-        assertEquals(0, (0 until World.MAX_BOLTS).count { v.boltLife[it] > 0f })
-        assertTrue(v.ehp[0] < World.TYPES[World.BOSS].hp)
+        assertTrue(w.charged)
+        w.hero.cooldown = 0f
+        repeat(12) { w.update(1f / 60f) }
+        assertFalse(w.charged)
+        assertEquals(hp - w.damage() - w.chainDamage(), w.ehp[0], 0.001f)
+        assertEquals(hp - w.chainDamage(), w.ehp[1], 0.001f)
+        assertEquals(hp - w.chainDamage(), w.ehp[2], 0.001f)
+        assertEquals(3, (0 until World.MAX_ZAPS).count { w.zapAge[it] < World.ZAP_LIFE })
+        // Yeniden yüklenene kadar vuruşlar yıldırım çıkarmaz
+        repeat(40) { w.update(1f / 60f) }
+        assertEquals(hp - 2 * w.damage() - w.chainDamage(), w.ehp[0], 0.001f)
+        assertEquals(hp - w.chainDamage(), w.ehp[1], 0.001f)
+        assertEquals(hp, w.ehp[3], 0f)       // sekme sayısı bitti
+        assertEquals(hp, w.ehp[far], 0f)     // sekme mesafesinin dışında
+        // Kademe: daha çok sekme, daha uzağa, daha sert, daha sık
+        val v = powerWorld(World.BOLT, 4)
+        assertTrue(v.chainJumps() > w.chainJumps())
+        assertTrue(v.chainRange() > w.chainRange())
+        assertTrue(v.chainDamage() > w.chainDamage())
+        assertTrue(v.chainEvery() < w.chainEvery())
     }
 
     @Test fun yenilenmeVeCanCalmaIyilestirir() {

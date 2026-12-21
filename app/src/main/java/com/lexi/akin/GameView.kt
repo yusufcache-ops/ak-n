@@ -112,17 +112,8 @@ class GameView(ctx: Context) : View(ctx) {
     private lateinit var hud: Bitmap
     /** Saldırı yeteneklerinin simgeleri, World'deki yetenek sırasıyla. */
     private lateinit var skillIcons: Array<Bitmap>
-    // Yetenek efektleri (PixelLab): kılıç ve balta yukarı bakar, oyunda döndürülür; küre, patlama ve şimşek kare şerididir
-    private lateinit var fxSword: Bitmap
-    private lateinit var fxSword2: Bitmap
-    private lateinit var fxAxe: Bitmap
-    private lateinit var fxAxe2: Bitmap
-    private lateinit var fxQuake: Bitmap
-    private lateinit var fxAura: Bitmap
-    private lateinit var fxAura2: Bitmap
-    private lateinit var fxOrb: Bitmap
-    private lateinit var fxBoom: Bitmap
-    private lateinit var fxBolt: Bitmap
+    /** Yıldırımın çarptığı yerde patlayan kıvılcım (PixelLab, kare şeridi). */
+    private lateinit var fxShock: Bitmap
     private lateinit var potion: Bitmap
     private lateinit var crow: Bitmap
     private lateinit var deer: Bitmap
@@ -170,15 +161,8 @@ class GameView(ctx: Context) : View(ctx) {
         coin = raw(R.drawable.px_coin)
         coinSmall = raw(R.drawable.px_coin_small)
         hud = raw(R.drawable.px_hud)
-        skillIcons = arrayOf(
-            raw(R.drawable.skill_0), raw(R.drawable.skill_1), raw(R.drawable.skill_2),
-            raw(R.drawable.skill_3), raw(R.drawable.skill_4), raw(R.drawable.skill_5),
-        )
-        fxSword = raw(R.drawable.fx_sword); fxSword2 = raw(R.drawable.fx_sword2)
-        fxAxe = raw(R.drawable.fx_axe); fxAxe2 = raw(R.drawable.fx_axe2)
-        fxQuake = raw(R.drawable.fx_quake)
-        fxAura = raw(R.drawable.fx_aura); fxAura2 = raw(R.drawable.fx_aura2)
-        fxOrb = raw(R.drawable.fx_orb); fxBoom = raw(R.drawable.fx_boom); fxBolt = raw(R.drawable.fx_bolt)
+        skillIcons = arrayOf(raw(R.drawable.skill_0))
+        fxShock = raw(R.drawable.fx_shock)
         potion = raw(R.drawable.px_potion)
         crow = raw(R.drawable.px_crow)
         deer = raw(R.drawable.px_deer)
@@ -194,12 +178,16 @@ class GameView(ctx: Context) : View(ctx) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     /** Piksel tarzı arayüz kutuları için: kenar yumuşatma yok. */
     private val flat = Paint()
+    /** Yıldırım çizgileri için: kenar yumuşatma yok, köşeli uç. */
+    private val bolt = Paint().apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.SQUARE }
+    private val arcPts = FloatArray((ARC_MAX + 2) * 4)
+    private val forkPts = FloatArray(12)
+    /** Yıldırım çarpan canavar kısa süre mavi-beyaz parlar. */
+    private val shockTint = PorterDuffColorFilter(0xB0CDE9FF.toInt(), PorterDuff.Mode.SRC_ATOP)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG)
     /** Piksel art için: yumuşatma yok. */
     private val pixel = Paint()
-    /** Deprem'in (nihai sarsıntı) halkası kızıl görünür. */
-    private val quakeTint = PorterDuffColorFilter(0x88E0483A.toInt(), PorterDuff.Mode.SRC_ATOP)
     private val hurtTint = PorterDuffColorFilter(0x99E0483A.toInt(), PorterDuff.Mode.SRC_ATOP)
     private val src = Rect()
     private val dstPx = Rect()
@@ -390,7 +378,6 @@ class GameView(ctx: Context) : View(ctx) {
         drawGround(c)
         c.save()
         c.scale(ws, ws)
-        drawGroundFx(c)
         drawFallen(c)
         drawSorted(c)
         drawEffects(c)
@@ -454,36 +441,6 @@ class GameView(ctx: Context) : View(ctx) {
             val wx = Terrain.decalX(ix, iy); val wy = Terrain.decalY(ix, iy)
             drawWind(c, decals[kind]!!, if (kind == Terrain.MUSHROOM) 1 else WIND_FRAMES, Math.round((wx - left) * ws), Math.round((wy - top) * ws), wx, wy)
         }
-    }
-
-    /**
-     * Yerdeki yetenek efektleri (herkesin altında): Lanet Halesi kahramanın çevresinde nabız gibi atar,
-     * Yer Sarsıntısı'nın halkası büyüyerek solar. Kuşbakışı zemine yatık görünsünler diye dikeyde basık çizilirler.
-     */
-    private fun drawGroundFx(c: Canvas) {
-        val w = world
-        val h = w.hero
-        pixel.colorFilter = null
-        val ar = w.auraRadius()
-        if (ar > 0f && !h.dead) {
-            val x = h.x - left; val y = h.y - top
-            pixel.alpha = 165 + (45f * sin(windTime * 3.2f)).toInt()
-            dst.set(x - ar, y - ar * GROUND_SQUASH, x + ar, y + ar * GROUND_SQUASH)
-            c.drawBitmap(if (w.power[World.AURA] == World.MAX_POWER) fxAura2 else fxAura, null, dst, pixel)
-        }
-        if (w.power[World.QUAKE] == World.MAX_POWER) pixel.colorFilter = quakeTint
-        for (q in 0 until World.MAX_QUAKES) {
-            val age = w.quakeAge[q]
-            if (age >= World.QUAKE_LIFE) continue
-            val p = age / World.QUAKE_LIFE
-            val r = w.quakeR[q] * (0.3f + 0.7f * p) * 1.12f
-            val x = w.quakeX[q] - left; val y = w.quakeY[q] - top
-            pixel.alpha = ((1f - p * p) * 255f).toInt()
-            dst.set(x - r, y - r * GROUND_SQUASH, x + r, y + r * GROUND_SQUASH)
-            c.drawBitmap(fxQuake, null, dst, pixel)
-        }
-        pixel.colorFilter = null
-        pixel.alpha = 255
     }
 
     /**
@@ -722,10 +679,13 @@ class GameView(ctx: Context) : View(ctx) {
         c.drawOval(x - r, y - r * 0.36f, x + r, y + r * 0.36f, fill)
         pixel.colorFilter = null
         pixel.alpha = 255
+        // Yıldırım çarpmışsa parlar
+        if (w.eshock[i] > 0f && w.eshock[i] <= World.SHOCK_TIME) pixel.colorFilter = shockTint
         if (type == World.BAT) {
             // Yarasa yerden yukarıda kanat çırpar (gölgesi yerde)
             val f = ((w.time / ENEMY_FRAME[type] + w.ephase[i] * BAT_FRAMES).toInt()) % BAT_FRAMES
             drawStrip(c, enemyWalk[type], BAT_FRAMES, f, x, y, BAT_LIFT, false)
+            pixel.colorFilter = null
             return
         }
         val anim = World.ATTACK_TIME[type]
@@ -739,6 +699,7 @@ class GameView(ctx: Context) : View(ctx) {
             val col = if (w.emove[i] || type == World.WRAITH) ((w.time / ENEMY_FRAME[type] + w.ephase[i] * n).toInt()) % n else 0
             drawCell(c, enemyWalk[type], col, row, x, y, ENEMY_CELL[type], ENEMY_FOOT_Y[type])
         }
+        pixel.colorFilter = null
         if (type == World.BOSS || type == World.GIANT) {
             // Boss'un ve devin can çubuğu, başının üstünde
             val frac = (w.ehp[i] / World.TYPES[type].hp).coerceIn(0f, 1f)
@@ -844,52 +805,101 @@ class GameView(ctx: Context) : View(ctx) {
         }
     }
 
-    /** Saldırı yeteneklerinin havadaki efektleri: dönen kılıçlar, küreler, baltalar, patlamalar ve şimşekler. */
+    /** Saldırı yeteneklerinin efektleri. */
     private fun drawPowers(c: Canvas) {
         val w = world
         val h = w.hero
         val l = left; val tp = top
         pixel.colorFilter = null
         pixel.alpha = 255
-        if (!h.dead) {
-            // Dönen kılıçlar: ucu dışarı bakar
-            val final = w.power[World.ORBIT] == World.MAX_POWER
-            for (s in 0 until w.orbitCount()) {
-                val a = w.orbitA(s); val r = w.orbitR(s)
-                drawRot(c, if (final) fxSword2 else fxSword, h.x + cos(a) * r - l, h.y - World.BODY_HEIGHT + sin(a) * r * 0.86f - tp, Math.toDegrees(a.toDouble()).toFloat() + 90f)
+        // Seken yıldırım: kılıçtan ilk düşmana, oradan düşmandan düşmana kırık çizgiler; her çarptığı yerde kıvılcım patlar
+        if (!h.dead && w.charged) {
+            // Kılıç yüklü: kahramanın çevresinde küçük kıvılcımlar çakar
+            val t = (windTime * 18f).toInt()
+            val cx = (h.x - l) * ws; val cy = (h.y - World.BODY_HEIGHT - tp) * ws
+            c.save(); c.scale(1f / ws, 1f / ws)
+            for (j in 0 until 2) {
+                val a = Terrain.rand(t, j, 31) * 6.283f
+                val r0 = 14f * k; val r1 = 30f * k
+                arc(c, cx + cos(a) * r0, cy + sin(a) * r0 * 0.8f, cx + cos(a + 0.5f) * r1, cy + sin(a + 0.5f) * r1 * 0.8f, t * 7 + j, 180, 1f)
             }
-            // Kasırga Baltası: sarmal çizerek dönen üç balta
-            if (w.power[World.AXE] == World.MAX_POWER) for (s in 0 until 3) {
-                val a = w.spiralA(s); val r = w.spiralR(s)
-                drawRot(c, fxAxe2, h.x + cos(a) * r - l, h.y - World.BODY_HEIGHT + sin(a) * r - tp, w.spiralTime * 900f + s * 120f)
-            }
+            c.restore()
         }
-        for (b in 0 until World.MAX_BOLTS) {
-            if (w.boltLife[b] <= 0f) continue
-            val x = w.boltX[b] - l; val y = w.boltY[b] - tp
-            if (x < -CULL || x > wvW + CULL || y < -CULL || y > wvH + CULL) continue
-            if (w.boltKind[b] == World.ORB) drawRot(c, fxOrb, x, y, 0f, ORB_FRAMES, (w.boltAge[b] * 12f).toInt() % ORB_FRAMES)
-            else drawRot(c, fxAxe, x, y, w.boltAge[b] * 900f)
-        }
-        for (b in 0 until World.MAX_BOOMS) {
-            val age = w.boomAge[b]
-            if (age >= World.BOOM_LIFE) continue
-            drawRot(c, fxBoom, w.boomX[b] - l, w.boomY[b] - tp, 0f, BOOM_FRAMES, minOf(BOOM_FRAMES - 1, (age / World.BOOM_LIFE * BOOM_FRAMES).toInt()))
-        }
-        // Şimşekler: gökten hedefe iner; zincir halkası iki düşmanın arasına uzanır
         for (z in 0 until World.MAX_ZAPS) {
             val age = w.zapAge[z]
-            if (age >= World.ZAP_LIFE) continue
-            val f = minOf(ZAP_FRAMES - 1, (age / World.ZAP_LIFE * ZAP_FRAMES).toInt())
-            val x2 = w.zapX2[z] - l; val y2 = w.zapY2[z] - World.BODY_HEIGHT * 0.5f - tp
-            if (w.zapChain[z]) {
-                val x1 = w.zapX1[z] - l; val y1 = w.zapY1[z] - tp
-                val len = hypot(x2 - x1, y2 - y1)
-                drawRot(c, fxBolt, (x1 + x2) / 2f, (y1 + y2) / 2f, Math.toDegrees(atan2(y2 - y1, x2 - x1).toDouble()).toFloat() - 90f, ZAP_FRAMES, f, len)
-            } else {
-                val hgt = fxBolt.height * 2f
-                drawRot(c, fxBolt, x2, y2 - hgt / 2f, 0f, ZAP_FRAMES, f)
+            // Yaşı eksi olan halkaya yıldırım henüz varmamıştır
+            if (age < 0f || age >= World.ZAP_LIFE) continue
+            val p = age / World.ZAP_LIFE
+            val x1 = w.zapX1[z] - l; val y1 = w.zapY1[z] - tp
+            val x2 = w.zapX2[z] - l; val y2 = w.zapY2[z] - tp
+            // Önce ucu hedefe doğru uzar, sonra bir süre titrer, sonunda incelip söner
+            val grow = (age / ZAP_GROW).coerceAtMost(1f)
+            val alpha = if (p < 0.5f) 255 else ((1f - p) / 0.5f * 255f).toInt()
+            c.save(); c.scale(1f / ws, 1f / ws)
+            arc(c, x1 * ws, y1 * ws, x2 * ws, y2 * ws, z * 131 + (age * 30f).toInt() * 17, alpha, if (p < 0.5f) 2f else 1f, grow)
+            c.restore()
+            if (grow >= 1f) {
+                pixel.alpha = 255
+                val sp = (age - ZAP_GROW) / (World.ZAP_LIFE - ZAP_GROW)
+                drawRot(c, fxShock, x2, y2, 0f, SHOCK_FRAMES, minOf(SHOCK_FRAMES - 1, (sp * SHOCK_FRAMES).toInt()))
             }
+        }
+        pixel.alpha = 255
+    }
+
+    /**
+     * Yıldırım çizgisi (ekran pikseli): iki nokta arasında kırık bir çizgi. Kırıklar ortada geniş, uçlarda dardır (çizgi
+     * iki ucunda hedefe oturur); beyaz bir öz, çevresinde açık mavi ve dışta geniş, saydam bir parıltı; ara sıra kısa çatal.
+     * [seed] değiştikçe kırıklar değişir: çizgi titrer. [thick] özün kalınlığıdır (sanat pikseli). [grow] 0..1: çizginin
+     * baştan ne kadarı çizilir (yıldırımın ucu hedefe doğru uzar). Kenarlar yumuşatılmaz.
+     */
+    private fun arc(c: Canvas, x1: Float, y1: Float, x2: Float, y2: Float, seed: Int, alpha: Int, thick: Float, grow: Float = 1f) {
+        val dx = x2 - x1; val dy = y2 - y1
+        val len = hypot(dx, dy)
+        if (len < 1f) return
+        val n = (len / (6f * k)).toInt().coerceIn(3, ARC_MAX)
+        val show = Math.round(n * grow).coerceIn(1, n)
+        val nx = -dy / len; val ny = dx / len
+        var px = x1; var py = y1
+        var m = 0
+        var forks = 0
+        // Bütün çizgiyi hafifçe yaya çevirir: dümdüz değil, kavisli atlar
+        val bow = (Terrain.rand(seed / 17, 3, 53) - 0.5f) * len * 0.18f
+        for (i in 1..show) {
+            val t = i / n.toFloat()
+            var qx = x1 + dx * t; var qy = y1 + dy * t
+            if (i < n) {
+                val env = kotlin.math.sin(t * 3.1416f)
+                val off = (Terrain.rand(seed, i, 41) - 0.5f) * 2f * ARC_JITTER * k * (0.35f + 0.65f * env) + bow * env
+                qx += nx * off; qy += ny * off
+                // Sanat pikseline oturt
+                qx = Math.round(qx / k) * k.toFloat(); qy = Math.round(qy / k) * k.toFloat()
+            }
+            arcPts[m++] = px; arcPts[m++] = py; arcPts[m++] = qx; arcPts[m++] = qy
+            // Ara sıra kısa, ince bir çatal
+            if (i < n && forks < 3 && Terrain.rand(seed, i, 43) < 0.16f) {
+                forks++
+                val f = (if (Terrain.rand(seed, i, 47) < 0.5f) -1f else 1f) * (6f + 8f * Terrain.rand(seed, i, 49)) * k
+                forkPts[(forks - 1) * 4] = qx; forkPts[(forks - 1) * 4 + 1] = qy
+                forkPts[(forks - 1) * 4 + 2] = Math.round((qx + nx * f + dx / len * 7f * k) / k) * k.toFloat()
+                forkPts[(forks - 1) * 4 + 3] = Math.round((qy + ny * f + dy / len * 7f * k) / k) * k.toFloat()
+            }
+            px = qx; py = qy
+        }
+        // Dıştan içe: geniş saydam parıltı, mavi, beyaz öz
+        bolt.color = ARC_GLOW; bolt.alpha = alpha * 70 / 255; bolt.strokeWidth = (thick + 6f) * k
+        c.drawLines(arcPts, 0, m, bolt)
+        bolt.alpha = alpha * 150 / 255; bolt.strokeWidth = (thick + 3f) * k
+        c.drawLines(arcPts, 0, m, bolt)
+        bolt.color = ARC_BLUE; bolt.alpha = alpha; bolt.strokeWidth = (thick + 1f) * k
+        c.drawLines(arcPts, 0, m, bolt)
+        if (forks > 0) { bolt.strokeWidth = 1f * k; c.drawLines(forkPts, 0, forks * 4, bolt) }
+        bolt.color = ARC_CORE; bolt.alpha = alpha; bolt.strokeWidth = thick * k
+        c.drawLines(arcPts, 0, m, bolt)
+        // Uzarken ucunda parlak bir baş
+        if (grow < 1f) {
+            flat.color = ARC_CORE
+            c.drawRect(px - 3f * k, py - 3f * k, px + 3f * k, py + 3f * k, flat)
         }
     }
 
@@ -1289,25 +1299,20 @@ class GameView(ctx: Context) : View(ctx) {
         const val CARD_H = 470f
         const val CARD_GAP = 48f
         /** Saldırı yeteneklerinin adı, nihai hâlinin adı ve kartta yazanlar; World'deki yetenek sırasıyla. */
-        val POWER_NAME = arrayOf("Dönen Kılıçlar", "Ruh Küresi", "Şimşek", "Yer Sarsıntısı", "Lanet Halesi", "Savrulan Balta")
-        val POWER_FINAL = arrayOf("Kılıç Fırtınası", "Ruh Seli", "Gök Gazabı", "Deprem", "Ölüm Halesi", "Kasırga Baltası")
-        val POWER_TEXT = arrayOf(
-            "Çevrende dönen hayalet kılıç", "En yakın düşmana ruh küresi", "Düşmana yıldırım düşer",
-            "Çevrene halka hâlinde darbe", "Çevrendekilere sürekli hasar", "Gidip geri dönen balta",
-        )
-        val POWER_UP_TEXT = arrayOf(
-            "Bir kılıç daha, daha çok hasar", "Bir küre daha, daha çok hasar", "Daha sık, daha çok hedef",
-            "Daha geniş halka, daha çok hasar", "Daha geniş alan, daha çok hasar", "Daha uzağa, daha çok hasar",
-        )
-        val POWER_FINAL_TEXT = arrayOf(
-            "İki halka, ters yönlere döner", "Hedefi kovalar ve patlar", "Düşmandan düşmana sıçrar",
-            "Art arda üç halka, sersemletir", "Yavaşlatır, ölenler can verir", "Üç balta sürekli döner",
-        )
-        /** Yerdeki efektlerin dikeydeki basıklığı (kuşbakışı zemine yatık görünsün). */
-        const val GROUND_SQUASH = 0.8f
-        const val ORB_FRAMES = 4
-        const val BOOM_FRAMES = 5
-        const val ZAP_FRAMES = 5
+        val POWER_NAME = arrayOf("Seken Yıldırım")
+        val POWER_FINAL = arrayOf("Gök Gazabı")
+        val POWER_TEXT = arrayOf("Kılıçtan çıkar, düşmanlar arasında seker")
+        val POWER_UP_TEXT = arrayOf("Daha çok sekme, daha sert, daha sık")
+        val POWER_FINAL_TEXT = arrayOf("Her vuruş yüklü, on sekme")
+        const val SHOCK_FRAMES = 4
+        /** Yıldırım çizgisinin en çok kırık sayısı ve kırıkların yana sapması (sanat pikseli). */
+        const val ARC_MAX = 64
+        const val ARC_JITTER = 5f
+        /** Yıldırım ucunun bir düşmandan ötekine uzanma süresi. */
+        const val ZAP_GROW = 0.05f
+        const val ARC_GLOW = 0xFF2F7BFF.toInt()
+        const val ARC_BLUE = 0xFF8FD0FF.toInt()
+        const val ARC_CORE = 0xFFFFFFFF.toInt()
         const val BAR_SHADE = 0x40000000
         /** Göstergede bir sanat pikselinin arayüz birimi (1440p ekranda tam 3 ekran pikseli). */
         const val BAR = 2.25f

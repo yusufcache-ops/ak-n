@@ -134,7 +134,7 @@ class World(seed: Long = System.nanoTime()) {
 
     // Saldırı yetenekleri: her seviye atlayışta üç seçenekten biri alınır. Her yeteneğin [MAX_POWER] kademesi vardır;
     // son kademede nihai hâline dönüşür (görünüşü ve davranışı değişir).
-    /** Saldırı yeteneklerinin kademesi ([ORBIT] ... sırasıyla), 0 = alınmamış. */
+    /** Saldırı yeteneklerinin kademesi ([BOLT] ... sırasıyla), 0 = alınmamış. */
     val power = IntArray(POWER_COUNT)
     /** Kalıcı karakter yükseltmelerinin kademesi ([SKILL_DAMAGE] ...). Oyun içinde sunulmaz: sikke sistemine ayrıldı. */
     val skill = IntArray(SKILL_COUNT)
@@ -161,69 +161,55 @@ class World(seed: Long = System.nanoTime()) {
     fun attackArcCos(): Float = cos((75f + 6f * skill[SKILL_REACH]) * PI.toFloat() / 180f)
     fun magnetRange(): Float = MAGNET_RANGE * (1f + 0.4f * skill[SKILL_MAGNET])
 
-    // Düşman başına: dönen kılıcın ve baltanın aynı düşmana yeniden vurabilmesine kalan süre, sersemleme süresi
-    val ehitA = FloatArray(MAX_ENEMIES)
-    val ehitB = FloatArray(MAX_ENEMIES)
+    /** Düşman başına sersemleme süresi (> 0 iken kıpırdayamaz). */
     val estun = FloatArray(MAX_ENEMIES)
 
     private val pcd = FloatArray(POWER_COUNT)
-    /** Dönen kılıçların açısı (radyan) ve nihai baltaların zamanı. */
-    var orbitAngle = 0f
-        private set
-    var spiralTime = 0f
-        private set
 
-    // Kahramanın mermileri (ruh küreleri ve baltalar)
-    val boltX = FloatArray(MAX_BOLTS)
-    val boltY = FloatArray(MAX_BOLTS)
-    val boltVX = FloatArray(MAX_BOLTS)
-    val boltVY = FloatArray(MAX_BOLTS)
-    /** [ORB] ya da [AXE]. */
-    val boltKind = IntArray(MAX_BOLTS)
-    /** Kalan ömür; 0 ve altı = boş. */
-    val boltLife = FloatArray(MAX_BOLTS)
-    val boltAge = FloatArray(MAX_BOLTS)
-    /** Küre: delip geçebileceği düşman sayısı. Balta: 1 = dönüş yolunda. */
-    val boltState = IntArray(MAX_BOLTS)
-    /** Küre: bir düşmanı delip geçtikten sonra yeniden vurana kadar bekleme. Balta: gidişte kalan yol. */
-    val boltAux = FloatArray(MAX_BOLTS)
-
-    // Şimşekler (kısa ömürlü görsel): gökten (x2, y2) noktasına iner; zincir halkası ise (x1, y1) -> (x2, y2)
+    // Yıldırım halkaları (kısa ömürlü görsel): (x1, y1) noktasından (x2, y2) noktasına
     val zapX1 = FloatArray(MAX_ZAPS)
     val zapY1 = FloatArray(MAX_ZAPS)
     val zapX2 = FloatArray(MAX_ZAPS)
     val zapY2 = FloatArray(MAX_ZAPS)
-    val zapChain = BooleanArray(MAX_ZAPS)
     val zapAge = FloatArray(MAX_ZAPS) { ZAP_LIFE }
     private var zapNext = 0
 
-    // Sarsıntı halkaları ve küre patlamaları (görsel)
-    val quakeX = FloatArray(MAX_QUAKES)
-    val quakeY = FloatArray(MAX_QUAKES)
-    val quakeR = FloatArray(MAX_QUAKES)
-    val quakeAge = FloatArray(MAX_QUAKES) { QUAKE_LIFE }
-    private var quakeNext = 0
-    private var quakeLeft = 0
-    private var quakeWait = 0f
-    val boomX = FloatArray(MAX_BOOMS)
-    val boomY = FloatArray(MAX_BOOMS)
-    val boomAge = FloatArray(MAX_BOOMS) { BOOM_LIFE }
-    private var boomNext = 0
-    private var auraTick = 0f
-    private val chosen = IntArray(8)
+    /** Kılıç yıldırımla yüklü: bir sonraki vuruşta ilk değdiği düşmandan zincir başlar. */
+    var charged = false
+        private set
+    /** Düşman başına: yıldırım çarpmasının görseli için kalan süre. */
+    val eshock = FloatArray(MAX_ENEMIES)
 
-    fun orbitCount(): Int = when (power[ORBIT]) { 0 -> 0; MAX_POWER -> 8; else -> power[ORBIT] }
-    /** [s]. kılıcın açısı ve yarıçapı. Nihai hâlde iki halka ters yönlere döner. */
-    fun orbitA(s: Int): Float {
-        val n = orbitCount()
-        if (power[ORBIT] < MAX_POWER) return orbitAngle + s * 2f * PI.toFloat() / n
-        return if (s < 4) orbitAngle + s * PI.toFloat() / 2f else -orbitAngle * 0.8f + (s - 4) * PI.toFloat() / 2f + 0.7f
+    fun chainJumps(): Int = if (power[BOLT] == MAX_POWER) CHAIN_JUMPS_MAX else CHAIN_JUMPS + power[BOLT]
+    fun chainRange(): Float = CHAIN_RANGE + CHAIN_RANGE_STEP * power[BOLT]
+    fun chainDamage(): Float = CHAIN_DAMAGE + CHAIN_DAMAGE_STEP * power[BOLT]
+    fun chainEvery(): Float = CHAIN_EVERY - CHAIN_EVERY_STEP * power[BOLT]
+
+    /**
+     * Yıldırım zinciri: kılıcın değdiği [first] düşmandan başlar, her seferinde en yakın vurulmamış düşmana seker
+     * ([chainRange] içinde, [chainJumps] kez). Her halka hasar verir ve kısa ömürlü bir yıldırım çizgisi bırakır.
+     */
+    private fun chain(first: Int) {
+        val h = hero
+        var lx = h.x; var ly = h.y - BODY_HEIGHT
+        var t = first
+        var n = 0
+        val dmg = chainDamage()
+        val limit = min(chosen.size, chainJumps() + 1)
+        while (t >= 0 && n < limit) {
+            // Yıldırım halkadan halkaya ilerler: her sekme bir öncekinden biraz sonra görünür
+            zap(lx, ly, ex[t], ey[t] - BODY_HEIGHT, n * CHAIN_HOP)
+            eshock[t] = SHOCK_TIME + n * CHAIN_HOP
+            chosen[n++] = t
+            lx = ex[t]; ly = ey[t] - BODY_HEIGHT
+            val px = ex[t]; val py = ey[t]
+            hit(t, dmg, 0f, 0f, 0f)
+            t = if (n < limit) nearest(px, py, chainRange(), n) else -1
+        }
+        charged = false
+        pcd[BOLT] = chainEvery()
     }
-    fun orbitR(s: Int): Float = if (power[ORBIT] < MAX_POWER) ORBIT_R else if (s < 4) ORBIT_R - 10f else ORBIT_R + 80f
-    /** Nihai baltalar (Kasırga Baltası): üç balta, yarıçapı açılıp kapanan bir sarmalda sürekli döner. */
-    fun spiralA(s: Int): Float = spiralTime * 4.2f + s * 2f * PI.toFloat() / 3f
-    fun spiralR(s: Int): Float = 175f + 85f * sin(spiralTime * 1.7f + s * 2.1f)
-    fun auraRadius(): Float = when (power[AURA]) { 0 -> 0f; MAX_POWER -> 280f; else -> 110f + 24f * power[AURA] }
+    private val chosen = IntArray(12)
 
     /** Üç farklı, henüz nihai hâle gelmemiş saldırı yeteneği sunar (kalan azsa daha az). */
     private fun rollOffer() {
@@ -247,8 +233,6 @@ class World(seed: Long = System.nanoTime()) {
         if (pendingChoices <= 0 || slot !in 0 until offerCount) return
         val k = offer[slot]
         power[k]++
-        // Nihai balta sürekli döner: uçmakta olan baltalar bırakılır
-        if (k == AXE && power[k] == MAX_POWER) for (b in 0 until MAX_BOLTS) if (boltKind[b] == AXE) boltLife[b] = 0f
         pendingChoices--
         if (pendingChoices > 0) rollOffer() else offerCount = 0
     }
@@ -412,7 +396,7 @@ class World(seed: Long = System.nanoTime()) {
         eattack[i] = NO_ATTACK
         emove[i] = false
         evx[i] = 0f; evy[i] = 0f
-        ehitA[i] = 0f; ehitB[i] = 0f; estun[i] = 0f
+        estun[i] = 0f; eshock[i] = 0f
         enemyCount++
         return i
     }
@@ -424,7 +408,7 @@ class World(seed: Long = System.nanoTime()) {
         edying[i] = edying[last]; ephase[i] = ephase[last]
         etimer[i] = etimer[last]; eattack[i] = eattack[last]; emove[i] = emove[last]
         evx[i] = evx[last]; evy[i] = evy[last]
-        ehitA[i] = ehitA[last]; ehitB[i] = ehitB[last]; estun[i] = estun[last]
+        estun[i] = estun[last]; eshock[i] = eshock[last]
         enemyCount = last
     }
 
@@ -444,10 +428,9 @@ class World(seed: Long = System.nanoTime()) {
             val d = sqrt(dx * dx + dy * dy)
             val touch = HERO_RADIUS + t.radius
             if (etimer[i] > 0f) etimer[i] -= dt
-            if (ehitA[i] > 0f) ehitA[i] -= dt
-            if (ehitB[i] > 0f) ehitB[i] -= dt
+            if (eshock[i] > 0f) eshock[i] -= dt
             emove[i] = false
-            // Sersemleyen (Deprem) kıpırdayamaz
+            // Sersemleyen kıpırdayamaz
             if (estun[i] > 0f) { estun[i] -= dt; i++; continue }
 
             // Yarasa pasiftir: kendi yolunda uçar, kimseye dokunmaz; uzaklaşınca kaybolur
@@ -480,9 +463,7 @@ class World(seed: Long = System.nanoTime()) {
             // (ölü kahramanın üstüne yığılmazlar, yerinde beklerler)
             val stop = if (t.range > 0f) t.range else touch * 0.85f
             if (d > stop && !h.dead && d > 0.001f) {
-                var step = min(t.speed * dt, d - stop)
-                // Ölüm Halesi içindekiler yavaşlar
-                if (power[AURA] == MAX_POWER && d < auraRadius()) step *= AURA_SLOW
+                val step = min(t.speed * dt, d - stop)
                 var mx = dx / d; var my = dy / d
                 if (type == WOLF && d > WOLF_CLOSE) {
                     // Kurt dümdüz gelmez: yarısı soldan, yarısı sağdan dolanarak yaklaşır
@@ -746,6 +727,8 @@ class World(seed: Long = System.nanoTime()) {
     private fun strike() {
         val h = hero
         val range = attackRange(); val arc = attackArcCos(); val dmg = damage()
+        var first = -1
+        var firstD = Float.MAX_VALUE
         for (i in 0 until enemyCount) {
             if (edying[i] > 0f) continue
             val dx = ex[i] - h.x
@@ -755,8 +738,11 @@ class World(seed: Long = System.nanoTime()) {
             // Yayın içinde mi: vuruş yönüyle arasındaki açı (çok yakındakiler her zaman içinde)
             if (d > HERO_RADIUS && (dx * h.attackX + dy * h.attackY) / d < arc) continue
             spark(ex[i], ey[i] - 30f)
+            // Zincir, kılıcın değdiği en yakın düşmandan başlar (vuruştan sağ çıkmışsa o, yoksa yerinden)
+            if (charged && d < firstD) { firstD = d; first = i }
             hit(i, dmg, h.x, h.y, KNOCKBACK)
         }
+        if (first >= 0) chain(first)
     }
 
     /**
@@ -800,263 +786,22 @@ class World(seed: Long = System.nanoTime()) {
         return best
     }
 
-    private fun addBolt(kind: Int, x: Float, y: Float, vx: Float, vy: Float, life: Float, state: Int, aux: Float) {
-        for (b in 0 until MAX_BOLTS) {
-            if (boltLife[b] > 0f) continue
-            boltX[b] = x; boltY[b] = y; boltVX[b] = vx; boltVY[b] = vy
-            boltKind[b] = kind; boltLife[b] = life; boltAge[b] = 0f
-            boltState[b] = state; boltAux[b] = aux
-            return
-        }
-    }
-
-    private fun zap(x1: Float, y1: Float, x2: Float, y2: Float, chain: Boolean) {
+    /** Yıldırım halkası ekler; [delay] saniye sonra görünür (yaşı eksiden başlar). */
+    private fun zap(x1: Float, y1: Float, x2: Float, y2: Float, delay: Float) {
         val z = zapNext
         zapNext = (zapNext + 1) % MAX_ZAPS
         zapX1[z] = x1; zapY1[z] = y1; zapX2[z] = x2; zapY2[z] = y2
-        zapChain[z] = chain; zapAge[z] = 0f
+        zapAge[z] = -delay
     }
 
     private fun powers(dt: Float) {
-        val h = hero
-        val hx = h.x; val hy = h.y - BODY_HEIGHT   // yetenekler gövde hizasından çıkar
-
-        // Dönen Kılıçlar: değdiği düşmana vurur; aynı düşmana kısa bir süre yeniden vurmaz
-        val swords = orbitCount()
-        if (swords > 0) {
-            orbitAngle += ORBIT_SPEED * dt
-            val dmg = ORBIT_DAMAGE + ORBIT_DAMAGE_STEP * power[ORBIT]
-            for (s in 0 until swords) {
-                val a = orbitA(s); val r = orbitR(s)
-                val sx = h.x + cos(a) * r; val sy = h.y + sin(a) * r
-                for (i in 0 until enemyCount) {
-                    if (edying[i] > 0f || ehitA[i] > 0f) continue
-                    val dx = ex[i] - sx; val dy = ey[i] - sy
-                    val reach = TYPES[etype[i]].radius + ORBIT_HIT
-                    if (dx * dx + dy * dy > reach * reach) continue
-                    ehitA[i] = HIT_AGAIN
-                    spark(ex[i], ey[i] - 30f)
-                    hit(i, dmg, h.x, h.y, 16f)
-                }
-            }
-        }
-
-        // Ruh Küresi: en yakın düşmanlara küre fırlatır
-        if (power[ORB] > 0) {
-            pcd[ORB] -= dt
-            if (pcd[ORB] <= 0f) {
-                val n = min(power[ORB], 5)
-                var fired = 0
-                for (j in 0 until n) {
-                    val t = nearest(h.x, h.y, ORB_RANGE, fired)
-                    if (t < 0) break
-                    chosen[fired++] = t
-                    val dx = ex[t] - h.x; val dy = ey[t] - h.y
-                    val d = hypot(dx, dy).coerceAtLeast(0.001f)
-                    addBolt(ORB, hx, hy, dx / d * ORB_SPEED, dy / d * ORB_SPEED, ORB_LIFE, if (power[ORB] in 3 until MAX_POWER) 1 else 0, 0f)
-                }
-                // Hedef yoksa beklemeden yeniden dener
-                pcd[ORB] = if (fired > 0) ORB_EVERY else 0.2f
-            }
-        }
-
-        // Şimşek: menzildeki düşmanlara yıldırım düşer; nihai hâlde düşmandan düşmana sıçrar
-        if (power[BOLT] > 0) {
+        // Seken Yıldırım: aralıklarla kılıç yüklenir; yüklü kılıcın ilk değdiği düşmandan yıldırım çıkar ve
+        // düşmandan düşmana seker (bkz. [chain]). Nihai hâlde bekleme yoktur: her vuruş yüklüdür.
+        if (power[BOLT] > 0 && !charged) {
             pcd[BOLT] -= dt
-            if (pcd[BOLT] <= 0f) {
-                val lv = power[BOLT]
-                val dmg = BOLT_DAMAGE + BOLT_DAMAGE_STEP * lv
-                var struck = 0
-                if (lv == MAX_POWER) {
-                    var lx = 0f; var ly = 0f
-                    while (struck < chosen.size) {
-                        val t = if (struck == 0) randomEnemy(h.x, h.y, BOLT_RANGE) else nearest(lx, ly, BOLT_JUMP, struck)
-                        if (t < 0) break
-                        chosen[struck] = t
-                        zap(lx, ly - BODY_HEIGHT, ex[t], ey[t], struck > 0)
-                        lx = ex[t]; ly = ey[t]
-                        struck++
-                        hit(t, dmg, 0f, 0f, 0f)
-                    }
-                } else {
-                    val n = (lv + 1) / 2
-                    while (struck < n) {
-                        val t = randomEnemy(h.x, h.y, BOLT_RANGE, struck)
-                        if (t < 0) break
-                        chosen[struck++] = t
-                        zap(0f, 0f, ex[t], ey[t], false)
-                        hit(t, dmg, 0f, 0f, 0f)
-                    }
-                }
-                pcd[BOLT] = if (struck > 0) BOLT_EVERY - 0.15f * lv else 0.2f
-            }
+            if (pcd[BOLT] <= 0f || power[BOLT] == MAX_POWER) charged = true
         }
-
-        // Yer Sarsıntısı: çevreye halka hâlinde darbe; nihai hâlde art arda üç halka ve sersemletme
-        if (power[QUAKE] > 0) {
-            pcd[QUAKE] -= dt
-            if (pcd[QUAKE] <= 0f && nearest(h.x, h.y, quakeRadius() + 60f, 0) >= 0) {
-                pcd[QUAKE] = QUAKE_EVERY - 0.2f * power[QUAKE]
-                quakeLeft = if (power[QUAKE] == MAX_POWER) 3 else 1
-                quakeWait = 0f
-            }
-            if (quakeLeft > 0) {
-                quakeWait -= dt
-                if (quakeWait <= 0f) {
-                    quakeLeft--
-                    quakeWait = QUAKE_GAP
-                    val r = quakeRadius()
-                    val q = quakeNext
-                    quakeNext = (quakeNext + 1) % MAX_QUAKES
-                    quakeX[q] = h.x; quakeY[q] = h.y; quakeR[q] = r; quakeAge[q] = 0f
-                    val dmg = QUAKE_DAMAGE + QUAKE_DAMAGE_STEP * power[QUAKE]
-                    for (i in 0 until enemyCount) {
-                        if (edying[i] > 0f) continue
-                        val dx = ex[i] - h.x; val dy = ey[i] - h.y
-                        val reach = r + TYPES[etype[i]].radius
-                        if (dx * dx + dy * dy > reach * reach) continue
-                        if (!hit(i, dmg, h.x, h.y, QUAKE_KNOCK) && power[QUAKE] == MAX_POWER) estun[i] = QUAKE_STUN
-                    }
-                }
-            }
-        }
-
-        // Lanet Halesi: çevredeki düşmanlara aralıklarla az hasar; nihai hâlde içinde ölenler can verir
-        if (power[AURA] > 0) {
-            auraTick -= dt
-            if (auraTick <= 0f) {
-                auraTick = AURA_EVERY
-                val r = auraRadius()
-                val dmg = AURA_DAMAGE + power[AURA]
-                for (i in 0 until enemyCount) {
-                    if (edying[i] > 0f) continue
-                    val dx = ex[i] - h.x; val dy = ey[i] - h.y
-                    val reach = r + TYPES[etype[i]].radius
-                    if (dx * dx + dy * dy > reach * reach) continue
-                    if (hit(i, dmg, 0f, 0f, 0f) && power[AURA] == MAX_POWER) h.hp = min(maxHp, h.hp + AURA_HEAL)
-                }
-            }
-        }
-
-        // Savrulan Balta: bakılan yöne fırlar, menzilin sonunda kahramana geri döner
-        if (power[AXE] in 1 until MAX_POWER) {
-            pcd[AXE] -= dt
-            if (pcd[AXE] <= 0f) {
-                pcd[AXE] = AXE_EVERY
-                val n = (power[AXE] + 1) / 2
-                val base = atan2(h.faceY, h.faceX)
-                for (j in 0 until n) {
-                    val a = base + (j - (n - 1) / 2f) * 0.42f
-                    addBolt(AXE, hx, hy, cos(a) * AXE_SPEED, sin(a) * AXE_SPEED, AXE_LIFE, 0, AXE_REACH + AXE_REACH_STEP * power[AXE])
-                }
-            }
-        } else if (power[AXE] == MAX_POWER) {
-            // Kasırga Baltası: üç balta sarmal çizerek sürekli döner
-            spiralTime += dt
-            for (s in 0 until 3) {
-                val a = spiralA(s); val r = spiralR(s)
-                axeHit(h.x + cos(a) * r, h.y + sin(a) * r, AXE_DAMAGE + AXE_DAMAGE_STEP * MAX_POWER + 6f)
-            }
-        }
-        moveBolts(dt)
-
         for (z in 0 until MAX_ZAPS) if (zapAge[z] < ZAP_LIFE) zapAge[z] += dt
-        for (q in 0 until MAX_QUAKES) if (quakeAge[q] < QUAKE_LIFE) quakeAge[q] += dt
-        for (b in 0 until MAX_BOOMS) if (boomAge[b] < BOOM_LIFE) boomAge[b] += dt
-    }
-
-    fun quakeRadius(): Float = if (power[QUAKE] == MAX_POWER) 340f else 170f + 26f * power[QUAKE]
-
-    /** Menzildeki canlı düşmanlardan rastgele biri ([chosen]'ın ilk [skip] elemanındakiler hariç); yoksa -1. */
-    private fun randomEnemy(x: Float, y: Float, range: Float, skip: Int = 0): Int {
-        var pick = -1
-        var seen = 0
-        for (i in 0 until enemyCount) {
-            if (edying[i] > 0f) continue
-            val dx = ex[i] - x; val dy = ey[i] - y
-            if (dx * dx + dy * dy > range * range) continue
-            var used = false
-            for (j in 0 until skip) if (chosen[j] == i) used = true
-            if (used) continue
-            seen++
-            if (rng.nextInt(seen) == 0) pick = i
-        }
-        return pick
-    }
-
-    /** Baltanın (x, y) noktasında değdiği düşmanlara vurur; aynı düşmana kısa süre yeniden vurmaz. */
-    private fun axeHit(x: Float, y: Float, dmg: Float) {
-        for (i in 0 until enemyCount) {
-            if (edying[i] > 0f || ehitB[i] > 0f) continue
-            val dx = ex[i] - x; val dy = ey[i] - BODY_HEIGHT - y
-            val reach = TYPES[etype[i]].radius + AXE_HIT
-            if (dx * dx + dy * dy > reach * reach) continue
-            ehitB[i] = HIT_AGAIN
-            spark(ex[i], ey[i] - 30f)
-            hit(i, dmg, hero.x, hero.y, 26f)
-        }
-    }
-
-    private fun moveBolts(dt: Float) {
-        val h = hero
-        for (b in 0 until MAX_BOLTS) {
-            if (boltLife[b] <= 0f) continue
-            boltLife[b] -= dt
-            boltAge[b] += dt
-            if (boltKind[b] == ORB) {
-                val lv = power[ORB]
-                if (lv == MAX_POWER) {
-                    // Ruh Seli: küre en yakın düşmana doğru kıvrılır
-                    val t = nearest(boltX[b], boltY[b] + BODY_HEIGHT, ORB_SEEK, 0)
-                    if (t >= 0) {
-                        val dx = ex[t] - boltX[b]; val dy = ey[t] - BODY_HEIGHT - boltY[b]
-                        val d = hypot(dx, dy).coerceAtLeast(0.001f)
-                        boltVX[b] += (dx / d * ORB_SPEED - boltVX[b]) * min(1f, ORB_TURN * dt)
-                        boltVY[b] += (dy / d * ORB_SPEED - boltVY[b]) * min(1f, ORB_TURN * dt)
-                    }
-                }
-                boltX[b] += boltVX[b] * dt; boltY[b] += boltVY[b] * dt
-                if (boltAux[b] > 0f) { boltAux[b] -= dt; continue }
-                val dmg = ORB_DAMAGE + ORB_DAMAGE_STEP * lv
-                for (i in 0 until enemyCount) {
-                    if (edying[i] > 0f) continue
-                    val dx = ex[i] - boltX[b]; val dy = ey[i] - BODY_HEIGHT - boltY[b]
-                    val reach = TYPES[etype[i]].radius + ORB_HIT
-                    if (dx * dx + dy * dy > reach * reach) continue
-                    spark(ex[i], ey[i] - 30f)
-                    hit(i, dmg, boltX[b] - boltVX[b], boltY[b] - boltVY[b], 18f)
-                    if (lv == MAX_POWER) {
-                        // Patlar: çevresindekiler de hasar alır
-                        val o = boomNext
-                        boomNext = (boomNext + 1) % MAX_BOOMS
-                        boomX[o] = boltX[b]; boomY[o] = boltY[b]; boomAge[o] = 0f
-                        for (k in 0 until enemyCount) {
-                            if (edying[k] > 0f || k == i) continue
-                            val bx = ex[k] - boltX[b]; val by = ey[k] - BODY_HEIGHT - boltY[b]
-                            if (bx * bx + by * by < ORB_BLAST * ORB_BLAST) hit(k, dmg * 0.6f, boltX[b], boltY[b] + BODY_HEIGHT, 30f)
-                        }
-                        boltLife[b] = 0f
-                    } else if (boltState[b] > 0) {
-                        boltState[b]--; boltAux[b] = 0.12f
-                    } else boltLife[b] = 0f
-                    break
-                }
-            } else {
-                // Balta: gidişte düz uçar, yolu bitince kahramana döner
-                if (boltState[b] == 0) {
-                    val step = AXE_SPEED * dt
-                    boltX[b] += boltVX[b] * dt; boltY[b] += boltVY[b] * dt
-                    boltAux[b] -= step
-                    if (boltAux[b] <= 0f) boltState[b] = 1
-                } else {
-                    val dx = h.x - boltX[b]; val dy = h.y - BODY_HEIGHT - boltY[b]
-                    val d = hypot(dx, dy)
-                    if (d < AXE_CATCH) { boltLife[b] = 0f; continue }
-                    boltX[b] += dx / d * AXE_SPEED * 1.15f * dt; boltY[b] += dy / d * AXE_SPEED * 1.15f * dt
-                }
-                axeHit(boltX[b], boltY[b], AXE_DAMAGE + AXE_DAMAGE_STEP * power[AXE])
-            }
-        }
     }
 
     private fun spark(x: Float, y: Float) {
@@ -1108,73 +853,28 @@ class World(seed: Long = System.nanoTime()) {
         /** Menzilin biraz dışına çıkan kahramana da atış yapılır. */
         const val SHOT_SLACK = 60f
 
-        // Saldırı yetenekleri (seviye atlayınca seçilir)
-        const val ORBIT = 0   // Dönen Kılıçlar -> Kılıç Fırtınası
-        const val ORB = 1     // Ruh Küresi -> Ruh Seli
-        const val BOLT = 2    // Şimşek -> Gök Gazabı
-        const val QUAKE = 3   // Yer Sarsıntısı -> Deprem
-        const val AURA = 4    // Lanet Halesi -> Ölüm Halesi
-        const val AXE = 5     // Savrulan Balta -> Kasırga Baltası
-        const val POWER_COUNT = 6
+        // Saldırı yetenekleri (seviye atlayınca seçilir). Tek tek, baştan tasarlanıyor: şimdilik yalnız Seken Yıldırım var.
+        const val BOLT = 0
+        const val POWER_COUNT = 1
         /** Son kademe: yeteneğin nihai hâli. */
         const val MAX_POWER = 6
         /** Yeteneklerin çıktığı yükseklik (kahramanın gövdesi; konum ayakların yeridir). */
         const val BODY_HEIGHT = 40f
-        /** Dönen kılıç ve balta aynı düşmana bu süre geçmeden yeniden vurmaz. */
-        const val HIT_AGAIN = 0.4f
 
-        const val ORBIT_R = 120f
-        const val ORBIT_SPEED = 3.1f
-        const val ORBIT_HIT = 20f
-        const val ORBIT_DAMAGE = 6f
-        const val ORBIT_DAMAGE_STEP = 1.5f
-
-        const val MAX_BOLTS = 24
-        const val ORB_EVERY = 1.5f
-        const val ORB_RANGE = 700f
-        const val ORB_SPEED = 560f
-        const val ORB_LIFE = 1.7f
-        const val ORB_HIT = 16f
-        const val ORB_DAMAGE = 12f
-        const val ORB_DAMAGE_STEP = 2f
-        /** Nihai küre: hedef arama menzili, dönüş hızı ve patlama yarıçapı. */
-        const val ORB_SEEK = 420f
-        const val ORB_TURN = 7f
-        const val ORB_BLAST = 100f
-        const val MAX_BOOMS = 8
-        const val BOOM_LIFE = 0.32f
-
-        const val MAX_ZAPS = 12
-        const val ZAP_LIFE = 0.28f
-        const val BOLT_EVERY = 2.3f
-        const val BOLT_RANGE = 520f
-        const val BOLT_JUMP = 240f
-        const val BOLT_DAMAGE = 18f
-        const val BOLT_DAMAGE_STEP = 3f
-
-        const val MAX_QUAKES = 3
-        const val QUAKE_LIFE = 0.5f
-        const val QUAKE_EVERY = 4.2f
-        const val QUAKE_GAP = 0.35f
-        const val QUAKE_DAMAGE = 14f
-        const val QUAKE_DAMAGE_STEP = 3f
-        const val QUAKE_KNOCK = 70f
-        const val QUAKE_STUN = 0.8f
-
-        const val AURA_EVERY = 0.5f
-        const val AURA_DAMAGE = 3f
-        const val AURA_SLOW = 0.6f
-        const val AURA_HEAL = 1f
-
-        const val AXE_EVERY = 2.4f
-        const val AXE_SPEED = 620f
-        const val AXE_LIFE = 4f
-        const val AXE_REACH = 300f
-        const val AXE_REACH_STEP = 30f
-        const val AXE_HIT = 26f
-        const val AXE_CATCH = 34f
-        const val AXE_DAMAGE = 14f
-        const val AXE_DAMAGE_STEP = 2f
+        const val MAX_ZAPS = 16
+        const val ZAP_LIFE = 0.26f
+        /** Seken yıldırım: sekme sayısı, mesafesi, hasarı ve yüklenme süresi (1. kademe değeri + kademe başına artış). */
+        const val CHAIN_JUMPS = 1
+        const val CHAIN_JUMPS_MAX = 10
+        const val CHAIN_RANGE = 190f
+        const val CHAIN_RANGE_STEP = 30f
+        const val CHAIN_DAMAGE = 10f
+        const val CHAIN_DAMAGE_STEP = 3f
+        const val CHAIN_EVERY = 3.4f
+        const val CHAIN_EVERY_STEP = 0.35f
+        const val SHOCK_TIME = 0.3f
+        /** Yıldırımın bir düşmandan ötekine sekmesi arasındaki süre (görsel). */
+        const val CHAIN_HOP = 0.06f
 
         // Kalıcı karakter yükseltmeleri (sikke sistemi için ayrıldı; oyun içinde sunulmaz)
         const val SKILL_DAMAGE = 0     // Keskin Kılıç: +%25 hasar
