@@ -580,30 +580,38 @@ class AkinTest {
     }
     private fun still(w: World, type: Int, x: Float, y: Float): Int { val i = w.addEnemy(type, x, y); w.estun[i] = 1e9f; return i }
 
-    @Test fun yildirimKilictanCikipDusmanlarArasindaSeker() {
+    @Test fun yildirimKendiligindenCakipDusmanlarArasindaSeker() {
         val w = powerWorld(World.BOLT, 1)
-        // Dört dev art arda dizili: ilki kılıç menzilinde, diğerleri sekme mesafesinde
-        for (j in 0..3) still(w, World.BOSS, 100f + j * 150f, 0f)
-        val far = still(w, World.BOSS, 100f, 900f)
+        // Kahraman hiç vurmaz: yıldırım kılıçtan bağımsızdır
+        w.hero.cooldown = 1e9f
+        // Dört dev art arda dizili: ilki yıldırımın erişiminde, diğerleri sekme mesafesinde
+        for (j in 0..3) still(w, World.BOSS, 300f + j * 150f, 0f)
+        val far = still(w, World.BOSS, 300f, 900f)
         val hp = World.TYPES[World.BOSS].hp
-        // Yıldırım sürekli açıktır: her vuruşta zincir çıkar (değdiği düşman + 1. kademede 2 sekme)
-        w.hero.cooldown = 0f
-        repeat(12) { w.update(1f / 60f) }
-        assertEquals(hp - w.damage() - w.chainDamage(), w.ehp[0], 0.001f)
+        w.update(1f / 60f)
+        // En yakındakine iner, 1. kademede 2 kez seker
+        assertEquals(hp - w.chainDamage(), w.ehp[0], 0.001f)
         assertEquals(hp - w.chainDamage(), w.ehp[1], 0.001f)
         assertEquals(hp - w.chainDamage(), w.ehp[2], 0.001f)
         assertEquals(3, (0 until World.MAX_ZAPS).count { w.zapAge[it] < World.ZAP_LIFE })
-        // Bir sonraki vuruşta yeniden
-        repeat(40) { w.update(1f / 60f) }
-        assertEquals(hp - 2 * w.damage() - 2 * w.chainDamage(), w.ehp[0], 0.001f)
-        assertEquals(hp - 2 * w.chainDamage(), w.ehp[1], 0.001f)
+        // Aralık dolmadan yeniden çakmaz, dolunca çakar
+        repeat((w.boltEvery() * 60f).toInt() - 3) { w.update(1f / 60f) }
+        assertEquals(hp - w.chainDamage(), w.ehp[0], 0.001f)
+        repeat(6) { w.update(1f / 60f) }
+        assertEquals(hp - 2 * w.chainDamage(), w.ehp[0], 0.001f)
         assertEquals(hp, w.ehp[3], 0f)       // sekme sayısı bitti
-        assertEquals(hp, w.ehp[far], 0f)     // sekme mesafesinin dışında
+        assertEquals(hp, w.ehp[far], 0f)     // erişimin ve sekme mesafesinin dışında
+        // Erişimde düşman yoksa bekler
+        val e = powerWorld(World.BOLT, 1)
+        val lone = still(e, World.BOSS, World.BOLT_REACH + 200f, 0f)
+        repeat(30) { e.update(1f / 60f) }
+        assertEquals(hp, e.ehp[lone], 0f)
         // Kademe: daha çok sekme, daha uzağa, daha sert
         val v = powerWorld(World.BOLT, 4)
         assertTrue(v.chainJumps() > w.chainJumps())
         assertTrue(v.chainRange() > w.chainRange())
         assertTrue(v.chainDamage() > w.chainDamage())
+        assertTrue(v.boltEvery() < w.boltEvery())
     }
 
     @Test fun auraIcindekilereHasarVerirCanCeker() {

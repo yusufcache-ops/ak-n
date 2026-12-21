@@ -174,29 +174,30 @@ class World(seed: Long = System.nanoTime()) {
     val zapAge = FloatArray(MAX_ZAPS) { ZAP_LIFE }
     private var zapNext = 0
 
-    /** Yıldırım açık: kılıcın her vuruşunda ilk değdiği düşmandan zincir başlar. */
-    var charged = false
         private set
     /** Düşman başına: yıldırım çarpmasının görseli için kalan süre. */
     val eshock = FloatArray(MAX_ENEMIES)
 
     private var auraTick = 0f
+    private var boltTick = 0f
     /** Auranın yarıçapı (0 = yetenek yok), yarım saniyede verdiği hasar ve hasarın cana dönen payı. */
     fun auraRadius(): Float = if (power[AURA] == 0) 0f else AURA_R + AURA_R_STEP * power[AURA]
     fun auraDamage(): Float = AURA_DAMAGE + AURA_DAMAGE_STEP * power[AURA]
     fun auraDrain(): Float = AURA_DRAIN + AURA_DRAIN_STEP * power[AURA]
 
+    /** Yıldırımın kendiliğinden çakma aralığı (saniye). */
+    fun boltEvery(): Float = BOLT_EVERY - BOLT_EVERY_STEP * power[BOLT]
     fun chainJumps(): Int = if (power[BOLT] == MAX_POWER) CHAIN_JUMPS_MAX else CHAIN_JUMPS + power[BOLT]
     fun chainRange(): Float = CHAIN_RANGE + CHAIN_RANGE_STEP * power[BOLT]
     fun chainDamage(): Float = CHAIN_DAMAGE + CHAIN_DAMAGE_STEP * power[BOLT]
 
     /**
-     * Yıldırım zinciri: gökten kılıcın değdiği [first] düşmana iner, oradan her seferinde en yakın vurulmamış düşmana seker
+     * Yıldırım zinciri: gökten kahramana en yakın [first] düşmana iner, oradan her seferinde en yakın vurulmamış düşmana seker
      * ([chainRange] içinde, [chainJumps] kez). Her halka hasar verir ve kısa ömürlü bir yıldırım çizgisi bırakır.
      */
     private fun chain(first: Int) {
         val h = hero
-        // İlk yıldırım gökten, kılıcın değdiği düşmanın üstüne iner (hafif yandan, dümdüz değil)
+        // İlk yıldırım gökten, düşmanın üstüne iner (hafif yandan, dümdüz değil)
         var lx = ex[first] + (rng.nextFloat() - 0.5f) * SKY_DRIFT; var ly = ey[first] - SKY_HEIGHT
         var t = first
         var n = 0
@@ -731,8 +732,6 @@ class World(seed: Long = System.nanoTime()) {
     private fun strike() {
         val h = hero
         val range = attackRange(); val arc = attackArcCos(); val dmg = damage()
-        var first = -1
-        var firstD = Float.MAX_VALUE
         for (i in 0 until enemyCount) {
             if (edying[i] > 0f) continue
             val dx = ex[i] - h.x
@@ -742,11 +741,8 @@ class World(seed: Long = System.nanoTime()) {
             // Yayın içinde mi: vuruş yönüyle arasındaki açı (çok yakındakiler her zaman içinde)
             if (d > HERO_RADIUS && (dx * h.attackX + dy * h.attackY) / d < arc) continue
             spark(ex[i], ey[i] - 30f)
-            // Zincir, kılıcın değdiği en yakın düşmandan başlar (vuruştan sağ çıkmışsa o, yoksa yerinden)
-            if (charged && d < firstD) { firstD = d; first = i }
             hit(i, dmg, h.x, h.y, KNOCKBACK)
         }
-        if (first >= 0) chain(first)
     }
 
     /**
@@ -799,9 +795,16 @@ class World(seed: Long = System.nanoTime()) {
     }
 
     private fun powers(dt: Float) {
-        // Seken Yıldırım sürekli açıktır: kılıcın her vuruşunda, ilk değdiği düşmana gökten yıldırım iner ve
-        // düşmandan düşmana seker (bkz. [chain]).
-        charged = power[BOLT] > 0
+        // Seken Yıldırım sürekli açıktır: kılıçtan bağımsız, aralıklarla en yakın düşmana gökten iner ve
+        // düşmandan düşmana seker (bkz. [chain]). Menzilde düşman yoksa bekler, biri girer girmez çakar.
+        if (power[BOLT] > 0) {
+            boltTick -= dt
+            if (boltTick <= 0f) {
+                boltTick = 0f
+                val t = nearest(hero.x, hero.y, BOLT_REACH, 0)
+                if (t >= 0) { chain(t); boltTick = boltEvery() }
+            }
+        }
 
         // Aura sürekli açıktır: çevresindeki yaratıklara aralıklarla hasar verir, verdiği hasarın bir payı kahramana can olur
         if (power[AURA] > 0) {
@@ -883,8 +886,13 @@ class World(seed: Long = System.nanoTime()) {
         /** Yeteneklerin çıktığı yükseklik (kahramanın gövdesi; konum ayakların yeridir). */
         const val BODY_HEIGHT = 40f
 
-        const val MAX_ZAPS = 16
-        const val ZAP_LIFE = 0.26f
+        const val MAX_ZAPS = 40
+        /** Bir yıldırım halkasının ömrü: çizgi kısa sürer, çarpma kıvılcımları sonuna kadar. */
+        const val ZAP_LIFE = 0.55f
+        /** Yıldırım kılıçtan bağımsız, kendiliğinden çakar: aralık (taban − kademe başına) ve hedef aradığı uzaklık. */
+        const val BOLT_EVERY = 1.3f
+        const val BOLT_EVERY_STEP = 0.12f
+        const val BOLT_REACH = 520f
         /** Seken yıldırım: sekme sayısı, mesafesi ve hasarı (1. kademe değeri + kademe başına artış). */
         const val CHAIN_JUMPS = 1
         const val CHAIN_JUMPS_MAX = 10
@@ -895,12 +903,12 @@ class World(seed: Long = System.nanoTime()) {
         /** Aura: yarıçap, yarım saniyede hasar ve cana dönen pay (taban + kademe başına artış). */
         const val AURA_EVERY = 0.5f
         const val AURA_R = 80f
-        const val AURA_R_STEP = 12f
+        const val AURA_R_STEP = 5f
         const val AURA_DAMAGE = 1f
         const val AURA_DAMAGE_STEP = 1f
         const val AURA_DRAIN = 0.12f
         const val AURA_DRAIN_STEP = 0.03f
-        const val SHOCK_TIME = 0.3f
+        const val SHOCK_TIME = 0.5f
         /** Yıldırımın bir düşmandan ötekine sekmesi arasındaki süre (görsel). */
         const val CHAIN_HOP = 0.06f
         /** Gökten inen ilk yıldırımın başladığı yükseklik (ekranın üstünde kalır) ve yana kayması. */

@@ -1,3 +1,6 @@
-Aura küçüldü.
+Yıldırım kendiliğinden çakıyor, aura yenilendi.
 
-- Auranın çapı küçültüldü: 1. kademede kahramanın hemen çevresini sarar, kademe atladıkça az az genişler
+- Seken Yıldırım kılıçtan bağımsız: aralıklarla en yakın düşmana gökten iner ve seker
+- Yıldırımın çarptığı yerde parlama, çatırdayan kollar ve savrulan kıvılcımlar
+- Aura baştan yapıldı: kahramanın çevresinde girdap gibi dönen kan sisi, düşmanlardan süzülen kan damlaları
+- Aura kademe atladıkça eskisinden çok daha az büyür

@@ -112,11 +112,10 @@ class GameView(ctx: Context) : View(ctx) {
     private lateinit var hud: Bitmap
     /** Saldırı yeteneklerinin simgeleri, World'deki yetenek sırasıyla. */
     private lateinit var skillIcons: Array<Bitmap>
-    /** Yıldırımın çarptığı yerde patlayan kıvılcım (PixelLab, kare şeridi). */
-    private lateinit var fxShock: Bitmap
     /** Aura: dikenli halka ve kızıl sis (PixelLab, kuşbakışı); oyunda yavaşça, ters yönlere döndürülür. */
-    private lateinit var fxAuraRing: Bitmap
-    private lateinit var fxAuraMist: Bitmap
+    /** Auranın çizildiği sanat pikseli çözünürlüğündeki tuval. */
+    private val auraBmp: Bitmap = Bitmap.createBitmap(AURA_ART, AURA_ART, Bitmap.Config.ARGB_8888)
+    private val auraCanvas = Canvas(auraBmp)
     // Auranın can zerreleri (yalnız görsel): yaratıktan kahramana doğru süzülür. Dünya konumunda tutulur.
     private val moteX = FloatArray(MAX_MOTES)
     private val moteY = FloatArray(MAX_MOTES)
@@ -175,8 +174,6 @@ class GameView(ctx: Context) : View(ctx) {
         coinSmall = raw(R.drawable.px_coin_small)
         hud = raw(R.drawable.px_hud)
         skillIcons = arrayOf(raw(R.drawable.skill_0), raw(R.drawable.skill_1))
-        fxAuraRing = raw(R.drawable.fx_aura_ring); fxAuraMist = raw(R.drawable.fx_aura_mist)
-        fxShock = raw(R.drawable.fx_shock)
         potion = raw(R.drawable.px_potion)
         crow = raw(R.drawable.px_crow)
         deer = raw(R.drawable.px_deer)
@@ -461,36 +458,74 @@ class GameView(ctx: Context) : View(ctx) {
     }
 
     /**
-     * Aura (herkesin altında, zemine yatık): içte nabız gibi atan kızıl sis, dışta dikenli halka; ikisi yavaşça ve
-     * ters yönlere döner. Dönme ve nabız her karede sürekli hesaplanır: hareket akıcıdır, kare atlamaz.
+     * Aura: kahramanın çevresinde girdap gibi dönen kan sisi. Sis kolları dış kenardan içeri doğru sarılarak akar;
+     * dışta koyu ve geniş, içe yaklaştıkça parlak ve dar. Her şey zamandan hesaplanır (hazır kare yok), bu yüzden ekranın
+     * kare hızında kesintisiz döner. Önce sanat pikseli çözünürlüğünde küçük bir tuvale çizilir, sonra tam [k] katı
+     * büyütülür: kenarları oyunun geri kalanı gibi pikseldir.
      */
     private fun drawAura(c: Canvas) {
         val w = world
         val h = w.hero
         val r = w.auraRadius()
         if (r <= 0f || h.dead) return
-        val x = h.x - left; val y = h.y - top
-        pixel.colorFilter = null
-        c.save()
-        c.translate(x, y)
-        c.scale(1f, AURA_SQUASH)
-        // Sis: halkanın içini doldurur, nefes alır gibi büyüyüp küçülür
-        val breath = sin(windTime * 2.2f)
-        val mr = r * (0.96f + 0.04f * breath)
-        c.save()
-        c.rotate(-windTime * 14f)
-        pixel.alpha = 150 + (45f * breath).toInt()
-        dst.set(-mr, -mr, mr, mr)
-        c.drawBitmap(fxAuraMist, null, dst, pixel)
+        val t = windTime
+        val half = AURA_ART / 2f
+        // Yarıçap, sanat pikseli (2 dünya birimi = 1 sanat pikseli)
+        val ra = (r / 2f).coerceAtMost(half - 4f)
+        auraBmp.eraseColor(0)
+        val a = auraCanvas
+        a.save()
+        a.translate(half, half)
+        a.scale(1f, AURA_SQUASH)
+        // Zemin: halenin altı hafifçe kararır, kenarı biraz daha koyu
+        flat.color = AURA_DARK; flat.alpha = 34
+        a.drawCircle(0f, 0f, ra, flat)
+        flat.alpha = 26
+        a.drawCircle(0f, 0f, ra * 0.72f, flat)
+        // Sis kolları: üç geçiş (koyu geniş, kan kırmızısı, parlak öz)
+        for (pass in 0..2) {
+            for (arm in 0 until AURA_ARMS) {
+                for (j in 0 until AURA_PUFFS) {
+                    val rnd = Terrain.rand(arm, j, 91)
+                    // 0 = dış kenar, 1 = merkeze yakın; zamanla içeri akar
+                    val f = (j / AURA_PUFFS.toFloat() + t * AURA_FLOW + arm * 0.19f) % 1f
+                    val bell = sin(f * 3.1416f)
+                    val rad = ra * (1f - 0.7f * f) * (0.94f + 0.08f * rnd)
+                    val ang = arm * (6.2832f / AURA_ARMS) + t * AURA_SPIN + f * AURA_TWIST + sin(t * 1.3f + j) * 0.08f
+                    val px = cos(ang) * rad; val py = sin(ang) * rad
+                    val size = ra * (0.08f + 0.1f * bell) * (0.75f + 0.5f * rnd)
+                    when (pass) {
+                        0 -> { flat.color = AURA_DARK; flat.alpha = (bell * 46f).toInt(); a.drawCircle(px, py, size * 1.6f, flat) }
+                        1 -> { flat.color = AURA_RED; flat.alpha = (bell * 38f).toInt(); a.drawCircle(px, py, size * 0.9f, flat) }
+                        else -> if (rnd > 0.5f) {
+                            // Sisin içinde kolla birlikte sürüklenen tek piksellik közler
+                            flat.color = AURA_HOT; flat.alpha = (bell * (120f + 100f * Terrain.rand(j, (t * 8f).toInt() + arm, 95))).toInt()
+                            val qx = Math.round(px + (rnd - 0.75f) * size * 3f).toFloat(); val qy = Math.round(py + (Terrain.rand(arm, j, 97) - 0.5f) * size * 2f).toFloat()
+                            a.drawRect(qx, qy, qx + 1f, qy + 1f, flat)
+                        }
+                    }
+                }
+            }
+        }
+        // Kenar: ters yöne dönen seyrek közler, auranın nereye kadar uzandığını gösterir
+        for (j in 0 until AURA_EMBERS) {
+            val ang = j * (6.2832f / AURA_EMBERS) - t * 0.35f
+            val tw = Terrain.rand(j, (t * 6f).toInt(), 93)
+            flat.color = if (j % 3 == 0) AURA_HOT else AURA_RED
+            flat.alpha = 90 + (tw * 130f).toInt()
+            val rad = ra * (0.985f + 0.02f * sin(t * 2f + j))
+            val ex = Math.round(cos(ang) * rad).toFloat(); val ey = Math.round(sin(ang) * rad).toFloat()
+            a.drawRect(ex, ey, ex + 1f, ey + 1f, flat)
+        }
+        a.restore()
+        flat.alpha = 255
+        // Sanat pikselleri ekran piksellerine tam otursun
+        val x = Math.round((h.x - left) * ws / k) * k.toFloat(); val y = Math.round((h.y - top) * ws / k) * k.toFloat()
+        pixel.colorFilter = null; pixel.alpha = 255
+        dst.set(x - half * k, y - half * k, x + half * k, y + half * k)
+        c.save(); c.scale(1f / ws, 1f / ws)
+        c.drawBitmap(auraBmp, null, dst, pixel)
         c.restore()
-        // Dikenli halka
-        c.rotate(windTime * 22f)
-        pixel.alpha = 185 + (25f * breath).toInt()
-        val rr = r * 1.06f
-        dst.set(-rr, -rr, rr, rr)
-        c.drawBitmap(fxAuraRing, null, dst, pixel)
-        c.restore()
-        pixel.alpha = 255
     }
 
     /**
@@ -525,8 +560,8 @@ class GameView(ctx: Context) : View(ctx) {
             moteT[m] += moteSpeed[m] * frameDt
             val t = moteT[m].coerceAtMost(1f)
             // İz: zerrenin biraz gerisindeki iki nokta, giderek küçük ve soluk
-            for (s in 4 downTo 0) {
-                val u = (t - s * 0.045f).coerceAtLeast(0f)
+            for (s in 7 downTo 0) {
+                val u = (t - s * 0.03f).coerceAtLeast(0f)
                 val e = u * u * (3f - 2f * u)               // yumuşak hızlanma ve yavaşlama
                 val sx = moteX[m] + (tx - moteX[m]) * e
                 val sy = moteY[m] + (ty - moteY[m]) * e
@@ -536,16 +571,17 @@ class GameView(ctx: Context) : View(ctx) {
                 val px = (sx - (ty - moteY[m]) / len * bend - left) * ws
                 val py = (sy + (tx - moteX[m]) / len * bend - top) * ws
                 val fade = if (t < 0.15f) t / 0.15f else if (t > 0.85f) (1f - t) / 0.15f else 1f
-                val size = (if (s <= 1) 2f else 1f) * k
+                val size = (if (s <= 2) 2f else 1f) * k
                 val qx = Math.round(px / k) * k.toFloat(); val qy = Math.round(py / k) * k.toFloat()
                 c.save(); c.scale(1f / ws, 1f / ws)
                 if (s == 0) {
                     // Başın çevresinde soluk bir parıltı
-                    flat.color = MOTE_TRAIL; flat.alpha = (fade * 90f).toInt()
-                    c.drawRect(qx - 2f * k, qy - 2f * k, qx + 2f * k, qy + 2f * k, flat)
+                    flat.color = MOTE_TRAIL; flat.alpha = (fade * 110f).toInt()
+                    c.drawRect(qx - 2f * k, qy - 1f * k, qx + 2f * k, qy + 1f * k, flat)
+                    c.drawRect(qx - 1f * k, qy - 2f * k, qx + 1f * k, qy + 2f * k, flat)
                 }
                 flat.color = if (s == 0) MOTE_CORE else MOTE_TRAIL
-                flat.alpha = (fade * (if (s == 0) 255 else 220 - s * 40)).toInt().coerceIn(0, 255)
+                flat.alpha = (fade * (if (s == 0) 255 else 230 - s * 28)).toInt().coerceIn(0, 255)
                 c.drawRect(qx - size / 2f, qy - size / 2f, qx + size / 2f, qy + size / 2f, flat)
                 c.restore()
             }
@@ -790,7 +826,7 @@ class GameView(ctx: Context) : View(ctx) {
         pixel.colorFilter = null
         pixel.alpha = 255
         // Yıldırım çarpmışsa parlar
-        if (w.eshock[i] > 0f && w.eshock[i] <= World.SHOCK_TIME) pixel.colorFilter = shockTint
+        if (w.eshock[i] > World.SHOCK_TIME - SHOCK_GLOW && w.eshock[i] <= World.SHOCK_TIME) pixel.colorFilter = shockTint
         if (type == World.BAT) {
             // Yarasa yerden yukarıda kanat çırpar (gölgesi yerde)
             val f = ((w.time / ENEMY_FRAME[type] + w.ephase[i] * BAT_FRAMES).toInt()) % BAT_FRAMES
@@ -928,24 +964,80 @@ class GameView(ctx: Context) : View(ctx) {
             val age = w.zapAge[z]
             // Yaşı eksi olan halkaya yıldırım henüz varmamıştır
             if (age < 0f || age >= World.ZAP_LIFE) continue
-            val p = age / World.ZAP_LIFE
             val x1 = w.zapX1[z] - l; val y1 = w.zapY1[z] - tp
             val x2 = w.zapX2[z] - l; val y2 = w.zapY2[z] - tp
-            // Önce ucu hedefe doğru uzar, sonra bir süre titrer, sonunda incelip söner
-            val grow = (age / ZAP_GROW).coerceAtMost(1f)
-            val alpha = if (p < 0.5f) 255 else ((1f - p) / 0.5f * 255f).toInt()
             c.save(); c.scale(1f / ws, 1f / ws)
-            // Gökten inen (uzun, dik) yıldırım sekmelerden kalındır
-            val sky = y2 - y1 > World.SKY_HEIGHT * 0.8f
-            arc(c, x1 * ws, y1 * ws, x2 * ws, y2 * ws, z * 131 + (age * 30f).toInt() * 17, alpha, (if (p < 0.5f) 2f else 1f) + (if (sky) 1f else 0f), grow)
-            c.restore()
-            if (grow >= 1f) {
-                pixel.alpha = 255
-                val sp = (age - ZAP_GROW) / (World.ZAP_LIFE - ZAP_GROW)
-                drawRot(c, fxShock, x2, y2, 0f, SHOCK_FRAMES, minOf(SHOCK_FRAMES - 1, (sp * SHOCK_FRAMES).toInt()))
+            if (age < BOLT_SHOW) {
+                val p = age / BOLT_SHOW
+                // Önce ucu hedefe doğru uzar, sonra bir süre titrer, sonunda incelip söner
+                val grow = (age / ZAP_GROW).coerceAtMost(1f)
+                val alpha = if (p < 0.5f) 255 else ((1f - p) / 0.5f * 255f).toInt()
+                // Gökten inen (uzun, dik) yıldırım sekmelerden kalındır
+                val sky = y2 - y1 > World.SKY_HEIGHT * 0.8f
+                arc(c, x1 * ws, y1 * ws, x2 * ws, y2 * ws, z * 131 + (age * 30f).toInt() * 17, alpha, (if (p < 0.5f) 2f else 1f) + (if (sky) 1f else 0f), grow)
             }
+            if (age >= ZAP_GROW) impact(c, x2 * ws, y2 * ws, age - ZAP_GROW, z)
+            c.restore()
         }
         pixel.alpha = 255
+    }
+
+    /**
+     * Yıldırımın çarptığı yer (ekran pikseli), çarpmadan beri geçen [a] saniyeye göre: önce beyaz bir parlama, sonra dört
+     * yana saçılan ve her an yeniden kırılan kısa kollar, en son dışarı savrulup yavaşlayarak sönen kıvılcımlar.
+     * Hepsi yaştan hesaplanır (durum tutulmaz), kareler arasında kesintisiz akar.
+     */
+    private fun impact(c: Canvas, x: Float, y: Float, a: Float, seed: Int) {
+        val kf = k.toFloat()
+        // Parlama: artı biçimli beyaz çekirdek, çevresinde mavi hale; hızla küçülür
+        if (a < FLASH_TIME) {
+            val p = a / FLASH_TIME
+            val r = Math.round((9f - 6f * p)) * kf
+            flat.color = ARC_GLOW; flat.alpha = ((1f - p) * 110f).toInt()
+            c.drawRect(x - r * 1.6f, y - r * 0.8f, x + r * 1.6f, y + r * 0.8f, flat)
+            c.drawRect(x - r * 0.8f, y - r * 1.6f, x + r * 0.8f, y + r * 1.6f, flat)
+            flat.color = ARC_BLUE; flat.alpha = 255
+            c.drawRect(x - r, y - r * 0.5f, x + r, y + r * 0.5f, flat)
+            c.drawRect(x - r * 0.5f, y - r, x + r * 0.5f, y + r, flat)
+            flat.color = ARC_CORE
+            c.drawRect(x - r * 0.6f, y - r * 0.3f, x + r * 0.6f, y + r * 0.3f, flat)
+            c.drawRect(x - r * 0.3f, y - r * 0.6f, x + r * 0.3f, y + r * 0.6f, flat)
+        }
+        // Kollar: çarpma noktasından saçılan kısa yıldırımlar; saniyede 30 kez yeniden kırılır, giderek kısalıp solar
+        if (a < BURST_TIME) {
+            val p = a / BURST_TIME
+            val tick = (a * 30f).toInt()
+            val alpha = ((1f - p * p) * 255f).toInt()
+            for (j in 0 until BURST_ARMS) {
+                // Her tikte kolların bir kısmı görünmez: çatırdama
+                if (Terrain.rand(seed * 7 + j, tick, 61) < 0.25f + 0.4f * p) continue
+                val ang = (j + Terrain.rand(seed, j, 63) * 0.8f + tick * 0.13f) * (6.2832f / BURST_ARMS)
+                val len = (9f + 14f * Terrain.rand(seed + tick, j, 67)) * (1f - 0.45f * p) * kf
+                arc(c, x, y, x + cos(ang) * len, y + sin(ang) * len * 0.8f, seed * 31 + j * 7 + tick * 13, alpha, 1f)
+            }
+        }
+        // Kıvılcımlar: dışarı fırlar, yavaşlar, hafifçe düşer; beyazdan maviye dönüp küçülerek söner
+        if (a < World.ZAP_LIFE - ZAP_GROW) {
+            val life = World.ZAP_LIFE - ZAP_GROW
+            for (j in 0 until SPARKS) {
+                val own = life * (0.55f + 0.45f * Terrain.rand(seed, j, 71))
+                if (a >= own) continue
+                val p = a / own
+                val ang = Terrain.rand(seed, j, 73) * 6.2832f
+                val reach = (14f + 26f * Terrain.rand(seed, j, 77)) * kf
+                // Yavaşlayarak gider: yolun çoğunu başta alır
+                val e = 1f - (1f - p) * (1f - p)
+                val sx = Math.round((x + cos(ang) * reach * e) / kf) * kf
+                val sy = Math.round((y + sin(ang) * reach * e * 0.8f + 10f * kf * p * p) / kf) * kf
+                val big = p < 0.45f
+                flat.color = if (p < 0.3f) ARC_CORE else if (p < 0.7f) ARC_BLUE else ARC_GLOW
+                flat.alpha = if (p < 0.6f) 255 else ((1f - p) / 0.4f * 255f).toInt()
+                // Arada bir kırpışır
+                if (Terrain.rand(seed + j, (a * 40f).toInt(), 79) < 0.2f) continue
+                c.drawRect(sx, sy, sx + (if (big) 2f else 1f) * kf, sy + (if (big) 2f else 1f) * kf, flat)
+            }
+        }
+        flat.alpha = 255
     }
 
     /**
@@ -1407,12 +1499,31 @@ class GameView(ctx: Context) : View(ctx) {
         val POWER_FINAL_TEXT = arrayOf("On sekme", "En geniş, en güçlü hâli")
         /** Auranın dikeydeki basıklığı (kuşbakışı zemine yatık görünsün). */
         const val AURA_SQUASH = 0.78f
+        /** Aura tuvalinin kenarı (sanat pikseli): en büyük yarıçap (76) sığar. */
+        const val AURA_ART = 168
+        /** Sis kolu sayısı, kol başına sis öbeği, kenardaki köz sayısı. */
+        const val AURA_ARMS = 3
+        const val AURA_PUFFS = 30
+        const val AURA_EMBERS = 28
+        /** Sisin dönüş hızı (radyan/sn), içeri akış hızı (tur/sn) ve kolların sarılması (radyan). */
+        const val AURA_SPIN = 0.8f
+        const val AURA_FLOW = 0.16f
+        const val AURA_TWIST = 3.4f
+        const val AURA_DARK = 0xFF3A060C.toInt()
+        const val AURA_RED = 0xFFB0141E.toInt()
+        const val AURA_HOT = 0xFFFF5A4E.toInt()
         const val MAX_MOTES = 96
         /** Halenin içindeki bir yaratıktan saniyede kopan zerre sayısı. */
-        const val MOTE_RATE = 7f
+        const val MOTE_RATE = 9f
         const val MOTE_CORE = 0xFFFF7A66.toInt()
         const val MOTE_TRAIL = 0xFFD21E28.toInt()
-        const val SHOCK_FRAMES = 4
+        /** Çarpılan düşmanın parladığı süre; çizginin göründüğü süre; çarpma parlaması, kolları ve kıvılcım sayıları. */
+        const val SHOCK_GLOW = 0.14f
+        const val BOLT_SHOW = 0.26f
+        const val FLASH_TIME = 0.07f
+        const val BURST_TIME = 0.26f
+        const val BURST_ARMS = 6
+        const val SPARKS = 11
         /** Yıldırım çizgisinin en çok kırık sayısı ve kırıkların yana sapması (sanat pikseli). */
         const val ARC_MAX = 64
         const val ARC_JITTER = 5f
