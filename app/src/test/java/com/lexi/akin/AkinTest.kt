@@ -614,6 +614,43 @@ class AkinTest {
         assertTrue(v.boltEvery() < w.boltEvery())
     }
 
+    @Test fun nihaiYildirimSonHalkadaPatlar() {
+        val hp = World.TYPES[World.BOSS].hp
+        for (lv in intArrayOf(5, World.MAX_POWER)) {
+            val w = powerWorld(World.BOLT, lv)
+            w.hero.cooldown = 1e9f
+            // Tek hedef: zincir onda biter. Yanındaki, sekme sayılmadan yalnızca patlamadan etkilenebilsin diye
+            // patlama yarıçapının içinde ama hedef olamayacak durumda değil; bu yüzden zinciri iki hedefle doldurmayız:
+            // uzaktaki ikinci dev sekme mesafesinin dışında, patlama yarıçapının da dışında.
+            val a = still(w, World.BOSS, 300f, 0f)
+            val out = still(w, World.BOSS, 300f, 2000f)
+            w.update(1f / 60f)
+            val blasts = (0 until World.MAX_BLASTS).count { w.blastAge[it] < World.BLAST_LIFE }
+            if (lv == World.MAX_POWER) {
+                assertEquals(1, blasts)
+                assertEquals(hp - w.chainDamage() - w.blastDamage(), w.ehp[a], 0.001f)
+            } else {
+                assertEquals(0, blasts)
+                assertEquals(hp - w.chainDamage(), w.ehp[a], 0.001f)
+            }
+            assertEquals(hp, w.ehp[out], 0f)
+        }
+    }
+
+    @Test fun nihaiAuraIcindekileriYavaslatir() {
+        fun walked(lv: Int): Float {
+            val w = powerWorld(World.AURA, lv)
+            w.hero.invuln = 1e9f; w.hero.cooldown = 1e9f
+            val i = w.addEnemy(World.GIANT, 70f, 0f)
+            val x0 = w.ex[i]
+            repeat(6) { w.update(1f / 60f) }
+            return x0 - w.ex[i]
+        }
+        val normal = walked(5); val slow = walked(World.MAX_POWER)
+        assertTrue(normal > 0f)
+        assertEquals(normal * World.AURA_SLOW, slow, normal * 0.02f)
+    }
+
     @Test fun auraIcindekilereHasarVerirCanCeker() {
         val w = powerWorld(World.AURA, 1)
         w.hero.invuln = 0f   // can dolu değilken çekilen can görünür

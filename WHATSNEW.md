@@ -1,3 +1,4 @@
-Aura biraz daha küçüldü.
+Yeteneklerin nihai hâlleri geldi.
 
-- Auranın çapı her kademede yaklaşık dörtte bir küçüldü
+- Gök Gazabı (yıldırım 6. kademe): zincirin son halkasında yıldırım patlar, çevresindekilere hasar verir ve iter
+- Kan Halesi (aura 6. kademe): auranın içindeki düşmanlar yavaşlar ve kızarır, sis yoğunlaşır

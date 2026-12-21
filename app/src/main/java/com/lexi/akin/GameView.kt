@@ -194,6 +194,7 @@ class GameView(ctx: Context) : View(ctx) {
     private val arcPts = FloatArray((ARC_MAX + 2) * 4)
     private val forkPts = FloatArray(12)
     /** Yıldırım çarpan canavar kısa süre mavi-beyaz parlar. */
+    private val slowTint = PorterDuffColorFilter(0x709A1420.toInt(), PorterDuff.Mode.SRC_ATOP)
     private val shockTint = PorterDuffColorFilter(0xB0CDE9FF.toInt(), PorterDuff.Mode.SRC_ATOP)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -472,6 +473,8 @@ class GameView(ctx: Context) : View(ctx) {
         val half = AURA_ART / 2f
         // Yarıçap, sanat pikseli (2 dünya birimi = 1 sanat pikseli)
         val ra = (r / 2f).coerceAtMost(half - 4f)
+        // Nihai hâlde sis yoğunlaşır: bir kol daha
+        val arms = if (w.power[World.AURA] == World.MAX_POWER) AURA_ARMS + 2 else AURA_ARMS
         auraBmp.eraseColor(0)
         val a = auraCanvas
         a.save()
@@ -484,14 +487,14 @@ class GameView(ctx: Context) : View(ctx) {
         a.drawCircle(0f, 0f, ra * 0.72f, flat)
         // Sis kolları: üç geçiş (koyu geniş, kan kırmızısı, parlak öz)
         for (pass in 0..2) {
-            for (arm in 0 until AURA_ARMS) {
+            for (arm in 0 until arms) {
                 for (j in 0 until AURA_PUFFS) {
                     val rnd = Terrain.rand(arm, j, 91)
                     // 0 = dış kenar, 1 = merkeze yakın; zamanla içeri akar
                     val f = (j / AURA_PUFFS.toFloat() + t * AURA_FLOW + arm * 0.19f) % 1f
                     val bell = sin(f * 3.1416f)
                     val rad = ra * (1f - 0.7f * f) * (0.94f + 0.08f * rnd)
-                    val ang = arm * (6.2832f / AURA_ARMS) + t * AURA_SPIN + f * AURA_TWIST + sin(t * 1.3f + j) * 0.08f
+                    val ang = arm * (6.2832f / arms) + t * AURA_SPIN + f * AURA_TWIST + sin(t * 1.3f + j) * 0.08f
                     val px = cos(ang) * rad; val py = sin(ang) * rad
                     val size = ra * (0.08f + 0.1f * bell) * (0.75f + 0.5f * rnd)
                     when (pass) {
@@ -827,6 +830,8 @@ class GameView(ctx: Context) : View(ctx) {
         pixel.alpha = 255
         // Yıldırım çarpmışsa parlar
         if (w.eshock[i] > World.SHOCK_TIME - SHOCK_GLOW && w.eshock[i] <= World.SHOCK_TIME) pixel.colorFilter = shockTint
+        // Nihai auranın yavaşlattığı yaratık kana bulanmış gibi kızarır
+        else if (w.slowed(i)) pixel.colorFilter = slowTint
         if (type == World.BAT) {
             // Yarasa yerden yukarıda kanat çırpar (gölgesi yerde)
             val f = ((w.time / ENEMY_FRAME[type] + w.ephase[i] * BAT_FRAMES).toInt()) % BAT_FRAMES
@@ -979,7 +984,90 @@ class GameView(ctx: Context) : View(ctx) {
             if (age >= ZAP_GROW) impact(c, x2 * ws, y2 * ws, age - ZAP_GROW, z)
             c.restore()
         }
+        for (b in 0 until World.MAX_BLASTS) {
+            val age = w.blastAge[b]
+            if (age < 0f || age >= World.BLAST_LIFE) continue
+            c.save(); c.scale(1f / ws, 1f / ws)
+            blast(c, (w.blastX[b] - l) * ws, (w.blastY[b] - tp) * ws, age, b + 1)
+            c.restore()
+        }
         pixel.alpha = 255
+    }
+
+    /**
+     * Nihai yıldırımın patlaması (ekran pikseli, merkezi yerde), [a] saniyeye göre: büyük bir parlama, yerde dışarı
+     * yayılan kırık bir şok halkası, merkezden fırlayan uzun kollar, savrulan kıvılcımlar ve yavaşça sönen yanık izi.
+     */
+    private fun blast(c: Canvas, x: Float, y: Float, a: Float, seed: Int) {
+        val kf = k.toFloat()
+        val rr = World.BLAST_R * ws
+        // Yanık izi: yerde koyu bir leke, sona doğru solar
+        flat.color = 0xFF0A1024.toInt(); flat.alpha = ((1f - a / World.BLAST_LIFE) * 90f).toInt()
+        val sr = rr * 0.55f
+        c.drawRect(x - sr, y - sr * 0.35f, x + sr, y + sr * 0.35f, flat)
+        c.drawRect(x - sr * 0.7f, y - sr * 0.55f, x + sr * 0.7f, y + sr * 0.55f, flat)
+        // Parlama
+        if (a < 0.1f) {
+            val p = a / 0.1f
+            val r = Math.round(26f - 14f * p) * kf
+            flat.color = ARC_GLOW; flat.alpha = ((1f - p) * 120f).toInt()
+            c.drawRect(x - r * 1.6f, y - r * 0.7f, x + r * 1.6f, y + r * 0.7f, flat)
+            c.drawRect(x - r * 0.8f, y - r * 1.4f, x + r * 0.8f, y + r * 1.4f, flat)
+            flat.color = ARC_BLUE; flat.alpha = 255
+            c.drawRect(x - r, y - r * 0.45f, x + r, y + r * 0.45f, flat)
+            c.drawRect(x - r * 0.5f, y - r * 0.9f, x + r * 0.5f, y + r * 0.9f, flat)
+            flat.color = ARC_CORE
+            c.drawRect(x - r * 0.6f, y - r * 0.25f, x + r * 0.6f, y + r * 0.25f, flat)
+            c.drawRect(x - r * 0.3f, y - r * 0.55f, x + r * 0.3f, y + r * 0.55f, flat)
+        }
+        val tick = (a * 30f).toInt()
+        // Şok halkası: yerde (basık) dışarı yayılır, kırık kırık titrer, incelerek söner
+        if (a < 0.45f) {
+            val p = a / 0.45f
+            val e = 1f - (1f - p) * (1f - p)
+            val ring = rr * (0.15f + 0.85f * e)
+            val alpha = ((1f - p * p) * 255f).toInt()
+            var px = 0f; var py = 0f
+            for (j in 0..BLAST_SEGS) {
+                val ang = j * (6.2832f / BLAST_SEGS)
+                val wob = 1f + (Terrain.rand(seed * 5 + tick, j % BLAST_SEGS, 81) - 0.5f) * 0.14f
+                val qx = x + cos(ang) * ring * wob; val qy = y + sin(ang) * ring * wob * 0.78f
+                // Halkanın bazı parçaları eksiktir: düz bir çember değil, çatırdayan bir yay
+                if (j > 0 && Terrain.rand(seed + tick, j, 83) > 0.18f + 0.3f * p)
+                    arc(c, px, py, qx, qy, seed * 37 + j * 11 + tick * 7, alpha, if (p < 0.5f) 2f else 1f)
+                px = qx; py = qy
+            }
+        }
+        // Kollar: merkezden fırlayan uzun yıldırımlar
+        if (a < 0.34f) {
+            val p = a / 0.34f
+            val alpha = ((1f - p * p) * 255f).toInt()
+            for (j in 0 until BLAST_ARMS) {
+                if (Terrain.rand(seed * 7 + j, tick, 85) < 0.2f + 0.4f * p) continue
+                val ang = (j + Terrain.rand(seed, j, 87) * 0.7f + tick * 0.11f) * (6.2832f / BLAST_ARMS)
+                val len = rr * (0.45f + 0.5f * Terrain.rand(seed + tick, j, 89)) * (0.5f + 0.5f * minOf(1f, a / 0.08f))
+                arc(c, x, y - 6f * kf, x + cos(ang) * len, y + sin(ang) * len * 0.78f, seed * 41 + j * 5 + tick * 13, alpha, if (p < 0.35f) 2f else 1f)
+            }
+        }
+        // Kıvılcımlar
+        for (j in 0 until BLAST_SPARKS) {
+            val own = World.BLAST_LIFE * (0.5f + 0.5f * Terrain.rand(seed, j, 101))
+            if (a >= own) continue
+            val p = a / own
+            val ang = Terrain.rand(seed, j, 103) * 6.2832f
+            val reach = rr * (0.5f + 0.75f * Terrain.rand(seed, j, 107))
+            val e = 1f - (1f - p) * (1f - p)
+            // Havaya sıçrayıp yere düşer
+            val hop = sin(p * 3.1416f) * (10f + 22f * Terrain.rand(seed, j, 109)) * kf
+            val sx = Math.round((x + cos(ang) * reach * e) / kf) * kf
+            val sy = Math.round((y + sin(ang) * reach * e * 0.78f - hop) / kf) * kf
+            if (Terrain.rand(seed + j, (a * 40f).toInt(), 111) < 0.2f) continue
+            val big = p < 0.45f
+            flat.color = if (p < 0.3f) ARC_CORE else if (p < 0.7f) ARC_BLUE else ARC_GLOW
+            flat.alpha = if (p < 0.6f) 255 else ((1f - p) / 0.4f * 255f).toInt()
+            c.drawRect(sx, sy, sx + (if (big) 2f else 1f) * kf, sy + (if (big) 2f else 1f) * kf, flat)
+        }
+        flat.alpha = 255
     }
 
     /**
@@ -1524,6 +1612,10 @@ class GameView(ctx: Context) : View(ctx) {
         const val BURST_TIME = 0.26f
         const val BURST_ARMS = 6
         const val SPARKS = 11
+        /** Nihai yıldırımın patlaması: halkanın parça sayısı, kollar ve kıvılcımlar. */
+        const val BLAST_SEGS = 18
+        const val BLAST_ARMS = 9
+        const val BLAST_SPARKS = 34
         /** Yıldırım çizgisinin en çok kırık sayısı ve kırıkların yana sapması (sanat pikseli). */
         const val ARC_MAX = 64
         const val ARC_JITTER = 5f

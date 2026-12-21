@@ -213,6 +213,38 @@ class World(seed: Long = System.nanoTime()) {
             hit(t, dmg, 0f, 0f, 0f)
             t = if (n < limit) nearest(px, py, chainRange(), n) else -1
         }
+        // Nihai hâl (Gök Gazabı): zincirin son halkasında yıldırım patlar, çevresindeki herkese hasar verir ve iter
+        if (power[BOLT] == MAX_POWER && n > 0) {
+            val cx = lx; val cy = ly + BODY_HEIGHT
+            val delay = (n - 1) * CHAIN_HOP + BLAST_DELAY
+            val b = blastNext
+            blastNext = (blastNext + 1) % MAX_BLASTS
+            blastX[b] = cx; blastY[b] = cy; blastAge[b] = -delay
+            val bd = blastDamage()
+            for (i in 0 until enemyCount) {
+                if (edying[i] > 0f) continue
+                val dx = ex[i] - cx; val dy = ey[i] - cy
+                val reach = BLAST_R + TYPES[etype[i]].radius
+                if (dx * dx + dy * dy > reach * reach) continue
+                eshock[i] = SHOCK_TIME + delay
+                hit(i, bd, cx, cy, KNOCKBACK)
+            }
+        }
+    }
+
+    /** Nihai yıldırımın son halkadaki patlamaları (konum yerdedir; yaşı eksi olan henüz başlamamıştır). */
+    val blastX = FloatArray(MAX_BLASTS)
+    val blastY = FloatArray(MAX_BLASTS)
+    val blastAge = FloatArray(MAX_BLASTS) { BLAST_LIFE }
+    private var blastNext = 0
+    fun blastDamage(): Float = chainDamage() * BLAST_FACTOR
+
+    /** Nihai aura (Kan Halesi) içindeki yaratık yavaşlar. */
+    fun slowed(i: Int): Boolean {
+        if (power[AURA] != MAX_POWER || hero.dead) return false
+        val dx = ex[i] - hero.x; val dy = ey[i] - hero.y
+        val reach = auraRadius() + TYPES[etype[i]].radius
+        return dx * dx + dy * dy <= reach * reach
     }
     private val chosen = IntArray(12)
 
@@ -468,7 +500,7 @@ class World(seed: Long = System.nanoTime()) {
             // (ölü kahramanın üstüne yığılmazlar, yerinde beklerler)
             val stop = if (t.range > 0f) t.range else touch * 0.85f
             if (d > stop && !h.dead && d > 0.001f) {
-                val step = min(t.speed * dt, d - stop)
+                val step = min(t.speed * (if (slowed(i)) AURA_SLOW else 1f) * dt, d - stop)
                 var mx = dx / d; var my = dy / d
                 if (type == WOLF && d > WOLF_CLOSE) {
                     // Kurt dümdüz gelmez: yarısı soldan, yarısı sağdan dolanarak yaklaşır
@@ -826,6 +858,7 @@ class World(seed: Long = System.nanoTime()) {
             }
         }
         for (z in 0 until MAX_ZAPS) if (zapAge[z] < ZAP_LIFE) zapAge[z] += dt
+        for (b in 0 until MAX_BLASTS) if (blastAge[b] < BLAST_LIFE) blastAge[b] += dt
     }
 
     private fun spark(x: Float, y: Float) {
@@ -909,6 +942,14 @@ class World(seed: Long = System.nanoTime()) {
         const val AURA_DRAIN = 0.12f
         const val AURA_DRAIN_STEP = 0.03f
         const val SHOCK_TIME = 0.5f
+        /** Nihai yıldırımın patlaması: yarıçap, hasar (zincir hasarının katı), son halkadan sonraki gecikme ve görsel ömrü. */
+        const val MAX_BLASTS = 6
+        const val BLAST_R = 120f
+        const val BLAST_FACTOR = 1.5f
+        const val BLAST_DELAY = 0.08f
+        const val BLAST_LIFE = 0.8f
+        /** Nihai auranın içindeki yaratıkların hız çarpanı. */
+        const val AURA_SLOW = 0.55f
         /** Yıldırımın bir düşmandan ötekine sekmesi arasındaki süre (görsel). */
         const val CHAIN_HOP = 0.06f
         /** Gökten inen ilk yıldırımın başladığı yükseklik (ekranın üstünde kalır) ve yana kayması. */
