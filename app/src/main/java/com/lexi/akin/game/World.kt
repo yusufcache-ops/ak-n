@@ -902,8 +902,8 @@ class World(seed: Long = System.nanoTime()) {
         const val CHAIN_DAMAGE_STEP = 3f
         /** Aura: yarıçap, yarım saniyede hasar ve cana dönen pay (taban + kademe başına artış). */
         const val AURA_EVERY = 0.5f
-        const val AURA_R = 80f
-        const val AURA_R_STEP = 5f
+        const val AURA_R = 62f
+        const val AURA_R_STEP = 4f
         const val AURA_DAMAGE = 1f
         const val AURA_DAMAGE_STEP = 1f
         const val AURA_DRAIN = 0.12f
