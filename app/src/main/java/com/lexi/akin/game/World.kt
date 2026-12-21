@@ -90,7 +90,7 @@ class World(seed: Long = System.nanoTime()) {
     val ephase = FloatArray(MAX_ENEMIES)
     /** Bir sonraki atışa (okçu, büyücü) ya da savurmaya (boss) kalan süre. */
     val etimer = FloatArray(MAX_ENEMIES)
-    /** Boss'un savurmasında geçen süre; [BOSS_ATTACK_ANIM] ve üstü = savurmuyor. */
+    /** Saldırı animasyonunda (boss savurması, ok ya da büyü atışı) geçen süre; türün [ATTACK_TIME] değeri ve üstü = saldırmıyor. */
     val eattack = FloatArray(MAX_ENEMIES)
     /** Bu karede yürüdü mü (duranlar adım atmasın). */
     val emove = BooleanArray(MAX_ENEMIES)
@@ -111,6 +111,35 @@ class World(seed: Long = System.nanoTime()) {
     /** Kıvılcımın yaşı; [SPARK_LIFE] ve üstü = sönmüş. */
     val sparkAge = FloatArray(MAX_SPARKS) { SPARK_LIFE }
     private var sparkNext = 0
+
+    // Ganimet: ölen canavarlardan düşer, kahraman yaklaşınca ona doğru çekilir. Halka dizi: dolunca en eskisi silinir.
+    val lootX = FloatArray(MAX_LOOT)
+    val lootY = FloatArray(MAX_LOOT)
+    /** [SOUL], [COIN] ya da [POTION]. */
+    val lootKind = IntArray(MAX_LOOT)
+    val lootLive = BooleanArray(MAX_LOOT)
+    /** Yerde geçirdiği süre (görselin salınması için). */
+    val lootAge = FloatArray(MAX_LOOT)
+    private var lootNext = 0
+    /** Toplanan ruhlar bu seviyede ([xp] / [xpNeed]), seviye ve sikke. */
+    var xp = 0
+        private set
+    var level = 1
+        private set
+    var coins = 0
+        private set
+
+    // Pasif yaratıklar: arada bir sürü hâlinde ekrandan geçer (kargalar uçar, geyikler koşar); zarar vermez, zarar görmez
+    val critX = FloatArray(MAX_CRITTERS)
+    val critY = FloatArray(MAX_CRITTERS)
+    val critVX = FloatArray(MAX_CRITTERS)
+    val critVY = FloatArray(MAX_CRITTERS)
+    /** [CROW] ya da [DEER]. */
+    val critKind = IntArray(MAX_CRITTERS)
+    val critPhase = FloatArray(MAX_CRITTERS)
+    /** Kalan ömür; 0 ve altı = boş. */
+    val critLife = FloatArray(MAX_CRITTERS)
+    private var flockTimer = FIRST_FLOCK
 
     private var spawnTimer = 1.5f
     /** Bir sonraki boss'un geleceği oyun süresi. */
@@ -135,6 +164,8 @@ class World(seed: Long = System.nanoTime()) {
 
         moveEnemies(dt)
         moveShots(dt)
+        moveLoot(dt)
+        moveCritters(dt)
         if (!h.dead) attack(dt)
         for (i in 0 until MAX_SPARKS) if (sparkAge[i] < SPARK_LIFE) sparkAge[i] += dt
 
@@ -213,7 +244,7 @@ class World(seed: Long = System.nanoTime()) {
         ephase[i] = rng.nextFloat()
         // İlk atış hemen gelmesin; herkes aynı anda atmasın
         etimer[i] = TYPES[type].reload * (0.4f + 0.6f * rng.nextFloat())
-        eattack[i] = BOSS_ATTACK_ANIM
+        eattack[i] = NO_ATTACK
         emove[i] = false
         enemyCount++
         return i
@@ -246,12 +277,20 @@ class World(seed: Long = System.nanoTime()) {
             if (etimer[i] > 0f) etimer[i] -= dt
             emove[i] = false
 
-            // Boss savururken yerinde durur; kılıç inerken kahraman yakındaysa hasar verir
-            if (type == BOSS && eattack[i] < BOSS_ATTACK_ANIM) {
+            // Saldırı animasyonu sürerken yerinde durur. Boss'un kılıcı inerken kahraman yakındaysa hasar verir;
+            // okçu yayı bırakınca, büyücü asayı uzatınca mermi kahramanın o anki yerine doğru çıkar.
+            val anim = ATTACK_TIME[type]
+            if (anim > 0f && eattack[i] < anim) {
                 val before = eattack[i]
                 eattack[i] += dt
-                if (before < BOSS_HIT_DELAY && eattack[i] >= BOSS_HIT_DELAY &&
-                    !h.dead && h.invuln <= 0f && d < touch + BOSS_REACH) hurtHero(t.damage)
+                val hit = ATTACK_HIT[type]
+                if (before < hit && eattack[i] >= hit && !h.dead) {
+                    if (type == BOSS) {
+                        if (h.invuln <= 0f && d < touch + BOSS_REACH) hurtHero(t.damage)
+                    } else if (d > 0.001f) {
+                        shoot(type, ex[i], ey[i] - SHOT_HEIGHT, dx / d, dy / d, t.shotSpeed)
+                    }
+                }
                 i++; continue
             }
 
@@ -272,7 +311,7 @@ class World(seed: Long = System.nanoTime()) {
             if (!h.dead) when {
                 t.range > 0f -> if (d < t.range + SHOT_SLACK && d > 0.001f && etimer[i] <= 0f) {
                     etimer[i] = t.reload
-                    shoot(type, ex[i], ey[i] - SHOT_HEIGHT, dx / d, dy / d, t.shotSpeed)
+                    eattack[i] = 0f
                 }
                 type == BOSS -> if (d < touch + BOSS_REACH * 0.5f && etimer[i] <= 0f) {
                     eattack[i] = 0f
@@ -343,6 +382,117 @@ class World(seed: Long = System.nanoTime()) {
         }
     }
 
+    // ---------------------------------------------------------------- ganimet
+
+    /** Ölen canavar ruhunu bırakır (tecrübe); bazen sikke, nadiren can iksiri düşer. Boss bol ganimet verir. */
+    private fun dropLoot(i: Int) {
+        if (etype[i] == BOSS) {
+            repeat(BOSS_SOULS) { addLoot(SOUL, ex[i] + (rng.nextFloat() - 0.5f) * 180f, ey[i] + (rng.nextFloat() - 0.5f) * 120f) }
+            repeat(BOSS_COINS) { addLoot(COIN, ex[i] + (rng.nextFloat() - 0.5f) * 180f, ey[i] + (rng.nextFloat() - 0.5f) * 120f) }
+            addLoot(POTION, ex[i], ey[i])
+            return
+        }
+        addLoot(SOUL, ex[i], ey[i])
+        val r = rng.nextFloat()
+        if (r < POTION_CHANCE) addLoot(POTION, ex[i] + 26f, ey[i] + 8f)
+        else if (r < POTION_CHANCE + COIN_CHANCE) addLoot(COIN, ex[i] - 24f, ey[i] + 10f)
+    }
+
+    fun addLoot(kind: Int, x: Float, y: Float) {
+        val i = lootNext
+        lootNext = (lootNext + 1) % MAX_LOOT
+        lootX[i] = x; lootY[i] = y
+        lootKind[i] = kind
+        lootAge[i] = 0f
+        lootLive[i] = true
+    }
+
+    /** Bir sonraki seviye için gereken ruh sayısı. */
+    fun xpNeed(): Int = XP_BASE + (level - 1) * XP_STEP
+
+    private fun moveLoot(dt: Float) {
+        val h = hero
+        for (i in 0 until MAX_LOOT) {
+            if (!lootLive[i]) continue
+            lootAge[i] += dt
+            if (h.dead) continue
+            val dx = h.x - lootX[i]
+            val dy = h.y - lootY[i]
+            val d2 = dx * dx + dy * dy
+            if (d2 > MAGNET_RANGE * MAGNET_RANGE) continue
+            // Can doluyken iksir yerde kalır (boşa gitmesin)
+            if (lootKind[i] == POTION && h.hp >= HERO_HP) continue
+            val d = sqrt(d2)
+            if (d <= PICKUP_RANGE) {
+                lootLive[i] = false
+                when (lootKind[i]) {
+                    SOUL -> { xp++; if (xp >= xpNeed()) { xp -= xpNeed(); level++ } }
+                    COIN -> coins++
+                    else -> h.hp = min(HERO_HP, h.hp + POTION_HEAL)
+                }
+                continue
+            }
+            val step = min(MAGNET_SPEED * dt, d)
+            lootX[i] += dx / d * step
+            lootY[i] += dy / d * step
+        }
+    }
+
+    // ---------------------------------------------------------------- pasif yaratıklar
+
+    /**
+     * Arada bir sürü geçer: ekranın bir yanından girer, kahramanın yakınından geçip öbür yanından çıkar.
+     * Görselleri yandan çizildiği için sürüler hep yataya yakın gider.
+     */
+    private fun moveCritters(dt: Float) {
+        if (!hero.dead) {
+            flockTimer -= dt
+            if (flockTimer <= 0f) {
+                flockTimer = FLOCK_MIN + rng.nextFloat() * (FLOCK_MAX - FLOCK_MIN)
+                addFlock(if (rng.nextFloat() < 0.6f) CROW else DEER)
+            }
+        }
+        for (i in 0 until MAX_CRITTERS) {
+            if (critLife[i] <= 0f) continue
+            critLife[i] -= dt
+            critX[i] += critVX[i] * dt
+            critY[i] += critVY[i] * dt
+            if (critKind[i] == DEER) {
+                // Geyikler yerde koşar: gövdelerin ve kayaların çevresinden dolanır
+                Terrain.push(critX[i], critY[i], ENEMY_FOOT)
+                critX[i] = Terrain.outX; critY[i] = Terrain.outY
+            }
+        }
+    }
+
+    fun addFlock(kind: Int) {
+        val side = if (rng.nextFloat() < 0.5f) 1f else -1f
+        val speed = if (kind == CROW) CROW_SPEED else DEER_SPEED
+        // Yataydan en fazla 20 derece sapar
+        val a = (rng.nextFloat() - 0.5f) * 0.7f
+        val vx = cos(a) * speed * side
+        val vy = sin(a) * speed
+        val count = if (kind == CROW) 5 + rng.nextInt(5) else 3 + rng.nextInt(3)
+        val startX = hero.x - side * (viewW / 2f + FLOCK_MARGIN)
+        val passY = hero.y + (rng.nextFloat() - 0.5f) * viewH * 0.6f
+        // Ekranı boydan boya geçip çıkana kadar yaşar
+        val life = (viewW + FLOCK_MARGIN * 4f) / (speed * cos(a))
+        var made = 0
+        for (i in 0 until MAX_CRITTERS) {
+            if (made >= count) break
+            if (critLife[i] > 0f) continue
+            // Sürü dağınık bir küme hâlinde: önde gidenler, geride kalanlar
+            val back = rng.nextFloat() * FLOCK_MARGIN * 1.6f
+            critX[i] = startX - side * back
+            critY[i] = passY - vy / kotlin.math.abs(vx) * (viewW / 2f + FLOCK_MARGIN + back) + (rng.nextFloat() - 0.5f) * 260f
+            critVX[i] = vx; critVY[i] = vy
+            critKind[i] = kind
+            critPhase[i] = rng.nextFloat()
+            critLife[i] = life
+            made++
+        }
+    }
+
     private fun hurtHero(damage: Float) {
         val h = hero
         h.hp -= damage
@@ -401,6 +551,7 @@ class World(seed: Long = System.nanoTime()) {
             if (ehp[i] <= 0f) {
                 edying[i] = DYING_TIME
                 kills++
+                dropLoot(i)
             } else if (d > 0.001f && etype[i] != BOSS) {
                 // Ölmeyen geri savrulur (boss yerinden oynamaz)
                 ex[i] += dx / d * KNOCKBACK
@@ -458,6 +609,41 @@ class World(seed: Long = System.nanoTime()) {
         /** Menzilin biraz dışına çıkan kahramana da atış yapılır. */
         const val SHOT_SLACK = 60f
 
+        const val SOUL = 0
+        const val COIN = 1
+        const val POTION = 2
+        const val MAX_LOOT = 256
+        /** Ganimetin kahramana doğru çekilmeye başladığı ve toplandığı uzaklık; çekilme hızı. */
+        const val MAGNET_RANGE = 150f
+        const val PICKUP_RANGE = 26f
+        const val MAGNET_SPEED = 760f
+        const val COIN_CHANCE = 0.25f
+        const val POTION_CHANCE = 0.02f
+        const val POTION_HEAL = 25f
+        const val BOSS_SOULS = 12
+        const val BOSS_COINS = 8
+        /** İlk seviye için gereken ruh ve her seviyede eklenen. */
+        const val XP_BASE = 5
+        const val XP_STEP = 3
+
+        const val CROW = 0
+        const val DEER = 1
+        const val MAX_CRITTERS = 24
+        const val CROW_SPEED = 340f
+        const val DEER_SPEED = 300f
+        /** İlk sürünün geldiği an ve sonraki sürüler arasındaki süre aralığı (saniye). */
+        const val FIRST_FLOCK = 8f
+        const val FLOCK_MIN = 22f
+        const val FLOCK_MAX = 40f
+        /** Sürünün ekranın dışında başladığı pay. */
+        const val FLOCK_MARGIN = 200f
+
+        /** Saldırı yok: [eattack] bu değerdeyken hiçbir türün animasyonu oynamaz. */
+        const val NO_ATTACK = 100f
+        /** Okçu ve büyücünün atış animasyonu (9 kare) ve merminin çıktığı an. */
+        const val SHOT_ANIM = 0.72f
+        const val SHOT_RELEASE = 0.44f
+
         /** Boss'un geliş aralığı (saniye). */
         const val BOSS_EVERY = 120f
         /** Boss savurması: 8 kare; kılıç [BOSS_HIT_DELAY] anında iner. */
@@ -489,6 +675,9 @@ class World(seed: Long = System.nanoTime()) {
         const val ARCHER = 3
         const val MAGE = 4
         const val BOSS = 5
+        /** Saldırı animasyonunun süresi ve vuruşun/atışın anı, türe göre (0 = animasyonsuz, değerek vurur). */
+        val ATTACK_TIME = floatArrayOf(0f, 0f, 0f, SHOT_ANIM, SHOT_ANIM, BOSS_ATTACK_ANIM)
+        val ATTACK_HIT = floatArrayOf(0f, 0f, 0f, SHOT_RELEASE, SHOT_RELEASE, BOSS_HIT_DELAY)
         val TYPES = arrayOf(
             EnemyType(speed = 150f, hp = 10f, damage = 8f, radius = 22f),   // iskelet: zayıf, kalabalık
             EnemyType(speed = 95f, hp = 30f, damage = 14f, radius = 28f),   // hortlak: yavaş, dayanıklı, üç vuruşta ölür

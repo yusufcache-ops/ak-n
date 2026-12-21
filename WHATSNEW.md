@@ -1,6 +1,8 @@
-Gerçekçi rüzgâr, seyrek ormanlar ve yeni düşmanlar.
+Ganimet, piksel arayüz, atış animasyonları ve geçen sürüler.
 
-- Rüzgâr artık elle çizilmiş kare kare animasyon: ağaçların yaprakları ve dalları, çalılar, otlar ve çiçekler oynuyor (gövdeler sabit).
-- Ormanlar seyreldi: ağaçların arası açıldı, ormanlık alan azaldı.
-- Yeni düşmanlar: Lanetli Okçu (uzaktan ok atar), Kara Büyücü (yavaş ama sert büyü topu), Ölüm Şövalyesi (boss; iki dakikada bir gelir, ağır savurur, can çubuğu vardır).
-- Otlar biraz arttı.
+- Ganimet: ölen canavarlar ruhunu bırakır (tecrübe); bazen lanetli sikke, nadiren can iksiri düşer. Yaklaşınca kendiliğinden toplanır
+- Ruh çubuğu ve seviye: ruh topladıkça seviye artar (yetenek seçimi sonraki adımda)
+- Arayüz piksel tarzda: piksel yazı tipi, köşeli çerçeveler, piksel kurukafa ve sikke simgeleri
+- Vuruş kıvılcımı piksel tarzda
+- Okçu yayını gerip ok atıyor, büyücü asasını kaldırıp büyü atıyor (atış animasyonları)
+- Pasif yaratıklar: arada bir karga sürüsü üstten uçar, geyik sürüsü koşarak geçer

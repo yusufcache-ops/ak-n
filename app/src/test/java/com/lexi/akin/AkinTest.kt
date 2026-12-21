@@ -370,6 +370,9 @@ class AkinTest {
         w.addEnemy(World.MAGE, 430f, 0f)
         w.etimer[0] = 0f
         w.update(1f / 60f)
+        // Önce asasını kaldırır: büyü animasyonun ortasında çıkar
+        assertEquals(0, (0 until World.MAX_SHOTS).count { w.shotLife[it] > 0f })
+        repeat(30) { w.update(1f / 60f) }
         assertEquals(1, (0 until World.MAX_SHOTS).count { w.shotLife[it] > 0f })
         // Kahraman yana kaçar: büyü boşa gider ve ömrü bitince kaybolur
         w.etimer[0] = 1e9f
@@ -412,5 +415,59 @@ class AkinTest {
         var t = 0f
         while (t < World.BOSS_EVERY + 1f) { v.update(1f / 30f); t += 1f / 30f }
         assertEquals(1, (0 until v.enemyCount).count { v.etype[it] == World.BOSS })
+    }
+
+    @Test fun olenCanavarRuhBirakirKahramanToplar() {
+        val w = World(4)
+        w.hero.invuln = 1e9f
+        w.addEnemy(World.SKELETON, 100f, 0f)
+        w.hero.cooldown = 0f
+        repeat(20) { w.update(1f / 60f) }
+        assertEquals(1, w.kills)
+        // Ruh yere düştü (ya da çoktan toplandı); menzilde olduğu için kahramana çekilir ve toplanır
+        repeat(60) { w.update(1f / 60f) }
+        assertEquals(1, w.xp)
+        assertFalse((0 until World.MAX_LOOT).any { w.lootLive[it] && w.lootKind[it] == World.SOUL })
+    }
+
+    @Test fun ruhlarSeviyeAtlatirSikkeSayilirIksirIyilestirir() {
+        val w = World(4)
+        w.hero.cooldown = 1e9f; w.hero.invuln = 1e9f
+        repeat(World.XP_BASE) { w.addLoot(World.SOUL, 10f, 0f) }
+        w.addLoot(World.COIN, 0f, 10f); w.addLoot(World.COIN, 0f, 12f)
+        w.update(1f / 60f)
+        assertEquals(2, w.level)
+        assertEquals(0, w.xp)
+        assertEquals(World.XP_BASE + World.XP_STEP, w.xpNeed())
+        assertEquals(2, w.coins)
+        // Uzaktaki ganimet yerinde kalır
+        w.addLoot(World.COIN, 900f, 0f)
+        repeat(30) { w.update(1f / 60f) }
+        assertEquals(2, w.coins)
+        // İksir: can doluyken alınmaz, eksikken iyileştirir (en fazla tam cana kadar)
+        w.addLoot(World.POTION, 5f, 0f)
+        w.update(1f / 60f)
+        assertTrue((0 until World.MAX_LOOT).any { w.lootLive[it] && w.lootKind[it] == World.POTION })
+        w.hero.hp = 90f
+        w.update(1f / 60f)
+        assertEquals(World.HERO_HP, w.hero.hp, 0f)
+        assertFalse((0 until World.MAX_LOOT).any { w.lootLive[it] && w.lootKind[it] == World.POTION })
+    }
+
+    @Test fun surulerEkraninDisindanGelipGecer() {
+        val w = World(6)
+        w.hero.cooldown = 1e9f
+        for (kind in intArrayOf(World.CROW, World.DEER)) w.addFlock(kind)
+        val n = (0 until World.MAX_CRITTERS).count { w.critLife[it] > 0f }
+        assertTrue("sürü $n", n in 8..14)
+        // Hepsi ekranın dışında başlar
+        for (i in 0 until World.MAX_CRITTERS) if (w.critLife[i] > 0f) assertTrue(kotlin.math.abs(w.critX[i] - w.hero.x) > w.viewW / 2f)
+        // Ekrandan geçerler: bir ara kahramanın hizasına gelirler
+        var crossed = false
+        repeat(60 * 7) {
+            w.update(1f / 60f)
+            for (i in 0 until World.MAX_CRITTERS) if (w.critLife[i] > 0f && kotlin.math.abs(w.critX[i] - w.hero.x) < 60f) crossed = true
+        }
+        assertTrue(crossed)
     }
 }

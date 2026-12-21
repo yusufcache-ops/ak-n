@@ -24,6 +24,7 @@ import kotlin.math.ceil
 import kotlin.math.atan2
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.sin
 
 /**
  * Oyun ekranı: her karede dünyayı ilerletir ve çizer (donanım hızlandırmalı Canvas).
@@ -74,6 +75,10 @@ class GameView(ctx: Context) : View(ctx) {
     private var timeText = ""
     private var killsShown = -1
     private var killsText = ""
+    private var coinsShown = -1
+    private var coinsText = ""
+    private var levelShown = -1
+    private var levelText = ""
 
     // ---------------------------------------------------------------- varlıklar
 
@@ -95,22 +100,20 @@ class GameView(ctx: Context) : View(ctx) {
     // ölüm atlası tek satır (hayaletin yok, solarak kaybolur)
     private lateinit var enemyWalk: Array<Bitmap>
     private lateinit var enemyDeath: Array<Bitmap?>
-    private lateinit var bossAttack: Bitmap
+    /** Saldırı atlasları (okçu ve büyücünün atışı, boss'un savurması); yakın dövüşçülerin yok. */
+    private lateinit var enemyAttack: Array<Bitmap?>
+    // Ganimet (ruh şeridi, sikke, iksir), pasif yaratıklar (kare şeritleri, sağa bakar) ve sikke simgesi
+    private lateinit var soul: Bitmap
+    private lateinit var coin: Bitmap
+    private lateinit var coinSmall: Bitmap
+    private lateinit var potion: Bitmap
+    private lateinit var crow: Bitmap
+    private lateinit var deer: Bitmap
     private lateinit var shotArrow: Bitmap
     private lateinit var shotBolt: Bitmap
 
     private fun raw(id: Int): Bitmap =
         BitmapFactory.decodeResource(resources, id, BitmapFactory.Options().apply { inScaled = false })
-
-    /** Vektör görseli ekranda kaplayacağı boyuta ([units] birim genişlik, birimi [sc] piksel) bir kez ölçekler. */
-    private fun bmp(id: Int, units: Float, sc: Float = ws): Bitmap {
-        val b = raw(id)
-        val w = ceil(units * sc).toInt()
-        if (w >= b.width) return b
-        val s = Bitmap.createScaledBitmap(b, w, Math.round(w * b.height / b.width.toFloat()), true)
-        b.recycle()
-        return s
-    }
 
     private fun loadSprites() {
         ground = raw(R.drawable.ground)
@@ -131,8 +134,8 @@ class GameView(ctx: Context) : View(ctx) {
         heroWalk = raw(R.drawable.hero_walk)
         heroAttack = raw(R.drawable.hero_attack)
         heroDeath = raw(R.drawable.hero_death)
-        spark = bmp(R.drawable.fx_hit_spark, 96f)
-        skull = bmp(R.drawable.ui_skull, 56f, us)
+        spark = raw(R.drawable.px_spark)
+        skull = raw(R.drawable.px_skull)
         enemyWalk = arrayOf(
             raw(R.drawable.skeleton_walk), raw(R.drawable.ghoul_walk), raw(R.drawable.wraith_walk),
             raw(R.drawable.archer_walk), raw(R.drawable.mage_walk), raw(R.drawable.boss_walk),
@@ -141,21 +144,27 @@ class GameView(ctx: Context) : View(ctx) {
             raw(R.drawable.skeleton_death), raw(R.drawable.ghoul_death), null,
             raw(R.drawable.archer_death), raw(R.drawable.mage_death), raw(R.drawable.boss_death),
         )
-        bossAttack = raw(R.drawable.boss_attack)
+        enemyAttack = arrayOf(null, null, null, raw(R.drawable.archer_attack), raw(R.drawable.mage_attack), raw(R.drawable.boss_attack))
+        soul = raw(R.drawable.px_soul)
+        coin = raw(R.drawable.px_coin)
+        coinSmall = raw(R.drawable.px_coin_small)
+        potion = raw(R.drawable.px_potion)
+        crow = raw(R.drawable.px_crow)
+        deer = raw(R.drawable.px_deer)
         shotArrow = raw(R.drawable.prop_shot_arrow)
         shotBolt = raw(R.drawable.prop_shot_bolt)
     }
 
-    // Cinzel değişken yazı tipidir: kullanılan iki kalınlık bir kez hazırlanır
-    private val cinzelBold: Typeface = Typeface.Builder(context.assets, "cinzel.ttf").setFontVariationSettings("'wght' 700").build()
-    private val cinzelSemi: Typeface = Typeface.Builder(context.assets, "cinzel.ttf").setFontVariationSettings("'wght' 600").build()
-    private val barlow: Typeface = resources.getFont(R.font.barlow_semibold)
-    private val barlowMedium: Typeface = resources.getFont(R.font.barlow_medium)
+    // Piksel yazı tipi (Pixelify Sans, değişken): kullanılan kalınlıklar bir kez hazırlanır
+    private val pxBold: Typeface = Typeface.Builder(context.assets, "pixelify.ttf").setFontVariationSettings("'wght' 700").build()
+    private val pxMed: Typeface = Typeface.Builder(context.assets, "pixelify.ttf").setFontVariationSettings("'wght' 600").build()
+    private val pxReg: Typeface = Typeface.Builder(context.assets, "pixelify.ttf").setFontVariationSettings("'wght' 400").build()
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    /** Piksel tarzı arayüz kutuları için: kenar yumuşatma yok. */
+    private val flat = Paint()
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val sprite = Paint(Paint.FILTER_BITMAP_FLAG)
     /** Piksel art için: yumuşatma yok. */
     private val pixel = Paint()
     private val hurtTint = PorterDuffColorFilter(0x99E0483A.toInt(), PorterDuff.Mode.SRC_ATOP)
@@ -174,8 +183,8 @@ class GameView(ctx: Context) : View(ctx) {
     private val btnAgain = RectF()
 
     // Derinlik sırası: kahraman, canavarlar ve süsler y'ye göre sıralanıp çizilir (aşağıdaki öndedir)
-    private val drawKey = FloatArray(World.MAX_ENEMIES + MAX_PROPS + 1)
-    private val drawId = IntArray(World.MAX_ENEMIES + MAX_PROPS + 1)
+    private val drawKey = FloatArray(World.MAX_ENEMIES + MAX_PROPS + World.MAX_CRITTERS + 1)
+    private val drawId = IntArray(World.MAX_ENEMIES + MAX_PROPS + World.MAX_CRITTERS + 1)
     private val propX = FloatArray(MAX_PROPS)
     private val propY = FloatArray(MAX_PROPS)
     /** Süs kodu; ağaçlar için TREE_KIND + ağaç türü. */
@@ -219,7 +228,7 @@ class GameView(ctx: Context) : View(ctx) {
     private fun newGame() {
         world = World()
         world.viewW = wvW; world.viewH = wvH
-        hpShown = -1; secShown = -1; killsShown = -1
+        hpShown = -1; secShown = -1; killsShown = -1; coinsShown = -1; levelShown = -1
         screen = Screen.GAME
     }
 
@@ -426,7 +435,51 @@ class GameView(ctx: Context) : View(ctx) {
             }
         }
         pixel.alpha = 255
+        drawLoot(c)
         if (w.hero.dead) drawHero(c)
+    }
+
+    /** Yerdeki ganimet: ruhlar titreşir, hepsi hafifçe yükselip alçalır. */
+    private fun drawLoot(c: Canvas) {
+        val w = world
+        val l = left; val tp = top
+        pixel.colorFilter = null
+        pixel.alpha = 255
+        for (i in 0 until World.MAX_LOOT) {
+            if (!w.lootLive[i]) continue
+            val x = w.lootX[i] - l; val y = w.lootY[i] - tp
+            if (x < -CULL || x > wvW + CULL || y < -CULL || y > wvH + CULL) continue
+            val age = w.lootAge[i]
+            fill.color = SHADOW
+            c.drawOval(x - 12f, y - 4f, x + 12f, y + 4f, fill)
+            val b: Bitmap; val frames: Int
+            when (w.lootKind[i]) {
+                World.SOUL -> { b = soul; frames = SOUL_FRAMES }
+                World.COIN -> { b = coinSmall; frames = 1 }
+                else -> { b = potion; frames = 1 }
+            }
+            val f = if (frames == 1) 0 else (age * 8f + i).toInt() % frames
+            // Yerden biraz yukarıda, tam sanat pikseli adımlarıyla salınır
+            val bob = Math.round(sin(age * 4f + i) * 2f) + 5
+            drawStrip(c, b, frames, f, x, y, bob, false)
+        }
+    }
+
+    /**
+     * Şeritteki [f]. kareyi çizer: karenin alt kenarının ortası dünyadaki (x, y) noktasının [lift] sanat pikseli üstüne gelir.
+     * [flip] ise yatay aynalanır (görseller sağa bakar). [x], [y] kameraya göre dünya birimidir.
+     */
+    private fun drawStrip(c: Canvas, b: Bitmap, frames: Int, f: Int, x: Float, y: Float, lift: Int, flip: Boolean) {
+        val fw = b.width / frames
+        val px = Math.round(x * ws); val py = Math.round(y * ws) - lift * k
+        val x0 = px - fw * k / 2
+        src.set(f * fw, 0, (f + 1) * fw, b.height)
+        dstPx.set(x0, py - b.height * k, x0 + fw * k, py)
+        c.save()
+        c.scale(1f / ws, 1f / ws)
+        if (flip) c.scale(-1f, 1f, x0 + fw * k / 2f, 0f)
+        c.drawBitmap(b, src, dstPx, pixel)
+        c.restore()
     }
 
     /** Kahraman, canlı canavarlar ve süsler: y'ye göre sıralanır, aşağıdaki öndekinin üstüne çizilir. */
@@ -442,6 +495,14 @@ class GameView(ctx: Context) : View(ctx) {
             val x = w.ex[i] - l; val y = w.ey[i] - tp
             if (x < -CULL || x > wvW + CULL || y < -CULL || y > wvH + CULL) continue
             drawKey[n] = w.ey[i]; drawId[n] = i; n++
+        }
+
+        // Yerde koşan pasif yaratıklar (geyikler); kargalar herkesin üstünde uçar, efektlerle çizilir
+        for (j in 0 until World.MAX_CRITTERS) {
+            if (w.critLife[j] <= 0f || w.critKind[j] != World.DEER) continue
+            val x = w.critX[j] - l; val y = w.critY[j] - tp
+            if (x < -CULL || x > wvW + CULL || y < -CULL || y > wvH + CULL) continue
+            drawKey[n] = w.critY[j]; drawId[n] = CRIT_ID + j; n++
         }
 
         // Görünen süsler (taşan görseller için bir karo pay)
@@ -485,6 +546,7 @@ class GameView(ctx: Context) : View(ctx) {
             val id = drawId[a]
             when {
                 id == HERO_ID -> drawHero(c)
+                id >= CRIT_ID -> drawDeer(c, id - CRIT_ID)
                 id >= 0 -> drawEnemy(c, id)
                 else -> {
                     val q = PROP_ID - id
@@ -540,6 +602,17 @@ class GameView(ctx: Context) : View(ctx) {
         c.drawBitmap(b, src, dstPx, pixel)
     }
 
+    private fun drawDeer(c: Canvas, j: Int) {
+        val w = world
+        val x = w.critX[j] - left; val y = w.critY[j] - top
+        fill.color = SHADOW
+        c.drawOval(x - 34f, y - 9f, x + 34f, y + 9f, fill)
+        pixel.colorFilter = null
+        pixel.alpha = 255
+        val f = (windTime * 12f + w.critPhase[j] * DEER_FRAMES).toInt() % DEER_FRAMES
+        drawStrip(c, deer, DEER_FRAMES, f, x, y, 0, w.critVX[j] < 0f)
+    }
+
     private fun drawEnemy(c: Canvas, i: Int) {
         val w = world
         val x = w.ex[i] - left
@@ -552,9 +625,11 @@ class GameView(ctx: Context) : View(ctx) {
         c.drawOval(x - r, y - r * 0.36f, x + r, y + r * 0.36f, fill)
         pixel.colorFilter = null
         pixel.alpha = 255
-        if (type == World.BOSS && w.eattack[i] < World.BOSS_ATTACK_ANIM) {
-            val col = minOf(BOSS_ATTACK_FRAMES - 1, (w.eattack[i] / World.BOSS_ATTACK_ANIM * BOSS_ATTACK_FRAMES).toInt())
-            drawCell(c, bossAttack, col, row, x, y, ENEMY_CELL[type], ENEMY_FOOT_Y[type])
+        val anim = World.ATTACK_TIME[type]
+        if (anim > 0f && w.eattack[i] < anim) {
+            val frames = ENEMY_ATTACK_FRAMES[type]
+            val col = minOf(frames - 1, (w.eattack[i] / anim * frames).toInt())
+            drawCell(c, enemyAttack[type]!!, col, row, x, y, ENEMY_CELL[type], ENEMY_FOOT_Y[type])
         } else {
             val n = ENEMY_FRAMES[type]
             // Duran (menzilde bekleyen okçu, büyücü) adım atmaz; hayalet hep süzülür
@@ -644,13 +719,23 @@ class GameView(ctx: Context) : View(ctx) {
             val age = w.sparkAge[i]
             if (age >= World.SPARK_LIFE) continue
             val p = age / World.SPARK_LIFE
-            val half = 26f + 26f * p
             val x = w.sparkX[i] - l; val y = w.sparkY[i] - tp
-            sprite.alpha = ((1f - p) * 255f).toInt()
-            dst.set(x - half, y - half, x + half, y + half)
-            c.drawBitmap(spark, null, dst, sprite)
+            // Piksel kıvılcım: önce parlar, sonra solar; art arda vuruşlar aynı görünmesin diye bir kısmı aynalanır
+            pixel.alpha = if (p < 0.4f) 255 else ((1f - p) / 0.6f * 255f).toInt()
+            drawStrip(c, spark, 1, 0, x, y, -spark.height / 2, (i and 1) == 1)
         }
-        sprite.alpha = 255
+        pixel.alpha = 255
+
+        // Kargalar: yerdeki gölgeleri ve yukarıda kanat çırpan kendileri
+        for (j in 0 until World.MAX_CRITTERS) {
+            if (w.critLife[j] <= 0f || w.critKind[j] != World.CROW) continue
+            val x = w.critX[j] - l; val y = w.critY[j] - tp
+            if (x < -CULL || x > wvW + CULL || y < -CULL || y > wvH + CROW_HEIGHT + CULL) continue
+            fill.color = SHADOW
+            c.drawOval(x - 14f, y - 5f, x + 14f, y + 5f, fill)
+            val f = (windTime * 14f + w.critPhase[j] * CROW_FRAMES).toInt() % CROW_FRAMES
+            drawStrip(c, crow, CROW_FRAMES, f, x, y - CROW_HEIGHT, 0, w.critVX[j] < 0f)
+        }
     }
 
     // ---------------------------------------------------------------- oyun arayüzü
@@ -659,50 +744,57 @@ class GameView(ctx: Context) : View(ctx) {
         val w = world
         val pl = padL
 
-        // Can çubuğu (sol üst)
-        fill.color = INK
-        c.drawRoundRect(pl, 68f, pl + 520f, 94f, 13f, 13f, fill)
+        // Can çubuğu (sol üst) ve altında ruh (tecrübe) çubuğu
+        box(c, pl, 62f, pl + 528f, 98f, INK, GOLD_DARK)
         val frac = (w.hero.hp / World.HERO_HP).coerceIn(0f, 1f)
         if (frac > 0f) {
-            val x1 = pl + 3f + 514f * frac
-            fill.color = HP_RED
-            c.drawRoundRect(pl + 3f, 71f, x1, 91f, 10f, 10f, fill)
-            fill.color = HP_SHINE
-            c.drawRoundRect(pl + 3f, 71f, x1, 76f, 3f, 3f, fill)
+            val x1 = pl + P + (528f - 2f * P) * frac
+            flat.color = HP_RED
+            c.drawRect(pl + P, 62f + P, x1, 98f - P, flat)
+            flat.color = HP_SHINE
+            c.drawRect(pl + P, 62f + P, x1, 62f + P + 6f, flat)
         }
+        box(c, pl, 104f, pl + 528f, 128f, INK, GOLD_DARK)
         refreshStats()
-        font(barlow, 26f, CREAM, Paint.Align.LEFT)
-        shadowText(c, hpText, pl, 126f, 2f)
+        val xf = (w.xp / w.xpNeed().toFloat()).coerceIn(0f, 1f)
+        if (xf > 0f) {
+            flat.color = SOUL
+            c.drawRect(pl + P, 104f + P, pl + P + (528f - 2f * P) * xf, 128f - P, flat)
+        }
+        font(pxMed, 28f, CREAM, Paint.Align.LEFT)
+        shadowText(c, hpText, pl + 544f, 91f, 2f)
+        font(pxMed, 28f, SOUL, Paint.Align.LEFT)
+        shadowText(c, levelText, pl + 544f, 127f, 2f)
         if (showFps) {
-            font(barlowMedium, 22f, MUTED, Paint.Align.LEFT)
-            shadowText(c, fpsText, pl, 160f, 2f)
+            font(pxReg, 24f, MUTED, Paint.Align.LEFT)
+            shadowText(c, fpsText, pl, 162f, 2f)
         }
 
         // Süre (üst orta)
-        font(cinzelBold, 60f, CREAM, Paint.Align.CENTER, spacing = 0.06f)
+        font(pxBold, 64f, CREAM, Paint.Align.CENTER, spacing = 0.04f)
         shadowText(c, timeText, viewW / 2f, 112f, 4f)
 
         // Duraklat düğmesi (sağ üst)
-        pauseBtn.set(viewW - padR - 112f, 48f, viewW - padR, 160f)
-        fill.color = GLASS
-        c.drawRoundRect(pauseBtn, 28f, 28f, fill)
-        line.color = GOLD; line.strokeWidth = 3f
-        c.drawRoundRect(pauseBtn, 28f, 28f, line)
-        fill.color = CREAM
+        pauseBtn.set(viewW - padR - 108f, 50f, viewW - padR, 158f)
+        box(c, pauseBtn.left, pauseBtn.top, pauseBtn.right, pauseBtn.bottom, GLASS, GOLD)
+        flat.color = CREAM
         val bx = pauseBtn.centerX(); val by = pauseBtn.centerY()
-        c.drawRoundRect(bx - 21f, by - 22f, bx - 7f, by + 22f, 4f, 4f, fill)
-        c.drawRoundRect(bx + 7f, by - 22f, bx + 21f, by + 22f, 4f, 4f, fill)
+        c.drawRect(bx - 21f, by - 21f, bx - 6f, by + 21f, flat)
+        c.drawRect(bx + 6f, by - 21f, bx + 21f, by + 21f, flat)
 
-        // Öldürme sayısı (duraklat düğmesinin solunda)
-        font(barlow, 42f, CREAM, Paint.Align.RIGHT)
-        val killsWidth = text.measureText(killsText)
-        val kx0 = pauseBtn.left - 44f
-        shadowText(c, killsText, kx0, by + 15f, 3f)
-        dst.set(kx0 - killsWidth - 14f - 44f, by - 22f, kx0 - killsWidth - 14f, by + 22f)
-        c.drawBitmap(skull, null, dst, sprite)
+        // Öldürme ve sikke sayısı (duraklat düğmesinin solunda)
+        font(pxMed, 44f, CREAM, Paint.Align.RIGHT)
+        var cx = pauseBtn.left - 40f
+        shadowText(c, killsText, cx, by + 15f, 3f)
+        cx -= text.measureText(killsText) + 12f
+        icon(c, skull, cx - 44f, by - 27f, 54f)
+        cx -= 44f + 36f
+        shadowText(c, coinsText, cx, by + 15f, 3f)
+        cx -= text.measureText(coinsText) + 12f
+        icon(c, coin, cx - 54f, by - 27f, 54f)
 
         if (Updater.state is UpdateState.Available) {
-            font(barlow, 26f, GOLD, Paint.Align.RIGHT)
+            font(pxMed, 28f, GOLD, Paint.Align.RIGHT)
             shadowText(c, "Güncelleme var", pauseBtn.right, 202f, 2f)
         }
 
@@ -737,6 +829,8 @@ class GameView(ctx: Context) : View(ctx) {
         val sec = w.time.toInt()
         if (sec != secShown) { secShown = sec; timeText = clock(sec) }
         if (w.kills != killsShown) { killsShown = w.kills; killsText = w.kills.toString() }
+        if (w.coins != coinsShown) { coinsShown = w.coins; coinsText = w.coins.toString() }
+        if (w.level != levelShown) { levelShown = w.level; levelText = "Sv ${w.level}" }
     }
 
     private fun clock(sec: Int): String {
@@ -746,39 +840,60 @@ class GameView(ctx: Context) : View(ctx) {
 
     // ---------------------------------------------------------------- pencereler
 
+    /**
+     * Piksel tarzı kutu: köşeleri bir basamak kırık dikdörtgen, [edge] verilirse o renkte [P] kalınlığında çerçeveli.
+     * Kenarlar yumuşatılmaz.
+     */
+    private fun box(c: Canvas, l: Float, t: Float, r: Float, b: Float, color: Int, edge: Int = 0) {
+        if (edge != 0) {
+            flat.color = edge
+            c.drawRect(l + P, t, r - P, b, flat)
+            c.drawRect(l, t + P, r, b - P, flat)
+            flat.color = color
+            c.drawRect(l + P, t + P, r - P, b - P, flat)
+        } else {
+            flat.color = color
+            c.drawRect(l + P, t, r - P, b, flat)
+            c.drawRect(l, t + P, r, b - P, flat)
+        }
+    }
+
+    /** Piksel simge: [h] birim yüksekliğinde, yumuşatmadan (sol üst köşesi x, y). */
+    private fun icon(c: Canvas, b: Bitmap, x: Float, y: Float, h: Float) {
+        val w = h * b.width / b.height
+        pixel.colorFilter = null; pixel.alpha = 255
+        dst.set(x, y, x + w, y + h)
+        c.drawBitmap(b, null, dst, pixel)
+    }
+
     private fun panel(c: Canvas, w: Float, h: Float, dim: Int = DIM): RectF {
-        fill.color = dim
-        c.drawRect(0f, 0f, viewW, UI_H, fill)
+        flat.color = dim
+        c.drawRect(0f, 0f, viewW, UI_H, flat)
         val l = (viewW - w) / 2f; val t = (UI_H - h) / 2f
-        fill.color = PANEL_SHADOW
-        c.drawRoundRect(l, t + 24f, l + w, t + h + 24f, 32f, 32f, fill)
+        box(c, l, t + 18f, l + w, t + h + 18f, PANEL_SHADOW)
         rect.set(l, t, l + w, t + h)
-        fill.color = PANEL
-        c.drawRoundRect(rect, 32f, 32f, fill)
-        line.color = GOLD; line.strokeWidth = 3f
-        c.drawRoundRect(rect, 32f, 32f, line)
+        box(c, l, t, l + w, t + h, PANEL, GOLD)
+        // İçte ince koyu çizgi: çerçeveye derinlik verir
+        flat.color = INK
+        c.drawRect(l + 2f * P, t + P, l + w - 2f * P, t + P + 3f, flat)
+        c.drawRect(l + 2f * P, t + h - P - 3f, l + w - 2f * P, t + h - P, flat)
         return rect
     }
 
-    private fun title(c: Canvas, label: String, cx: Float, baseline: Float, size: Float = 64f) {
-        font(cinzelBold, size, CREAM, Paint.Align.CENTER, spacing = 0.08f)
+    private fun title(c: Canvas, label: String, cx: Float, baseline: Float, size: Float = 68f) {
+        font(pxBold, size, CREAM, Paint.Align.CENTER, spacing = 0.06f)
         c.drawText(label, cx, baseline, text)
     }
 
-    /** Tasarımdaki düğme: altın çerçeveli; [primary] ise altın dolgulu ve altı gölgeli. */
-    private fun button(c: Canvas, r: RectF, label: String, primary: Boolean = false, size: Float = 38f) {
+    /** Düğme: altın çerçeveli; [primary] ise altın dolgulu ve altı gölgeli. */
+    private fun button(c: Canvas, r: RectF, label: String, primary: Boolean = false, size: Float = 42f) {
         if (primary) {
-            fill.color = GOLD_DARK
-            c.drawRoundRect(r.left, r.top + 8f, r.right, r.bottom + 8f, 24f, 24f, fill)
-            fill.color = GOLD
-            c.drawRoundRect(r, 24f, 24f, fill)
+            box(c, r.left, r.top + 10f, r.right, r.bottom + 10f, GOLD_DARK)
+            box(c, r.left, r.top, r.right, r.bottom, GOLD, GOLD_LIGHT)
         } else {
-            fill.color = PANEL
-            c.drawRoundRect(r, 24f, 24f, fill)
-            line.color = GOLD; line.strokeWidth = 3f
-            c.drawRoundRect(r, 24f, 24f, line)
+            box(c, r.left, r.top, r.right, r.bottom, PANEL, GOLD)
         }
-        font(cinzelSemi, size, if (primary) BG else CREAM, Paint.Align.CENTER, spacing = 0.12f)
+        font(pxBold, size, if (primary) BG else CREAM, Paint.Align.CENTER, spacing = 0.08f)
         c.drawText(label, r.centerX(), r.centerY() + size * 0.34f, text)
     }
 
@@ -803,16 +918,17 @@ class GameView(ctx: Context) : View(ctx) {
         fill.color = LINE
         c.drawRect(l, y, r, y + 2f, fill)
         c.drawRect(l, y + 192f, r, y + 194f, fill)
-        val c1 = l + (r - l) * 0.25f; val c2 = l + (r - l) * 0.75f
-        font(barlow, 24f, MUTED, Paint.Align.CENTER, spacing = 0.18f)
+        val c1 = l + (r - l) / 6f; val c2 = l + (r - l) / 2f; val c3 = l + (r - l) * 5f / 6f
+        font(pxMed, 28f, MUTED, Paint.Align.CENTER, spacing = 0.14f)
         c.drawText("SÜRE", c1, y + 64f, text)
         c.drawText("ÖLDÜRME", c2, y + 64f, text)
-        font(barlow, 76f, CREAM, Paint.Align.CENTER)
+        c.drawText("SİKKE", c3, y + 64f, text)
+        font(pxBold, 76f, CREAM, Paint.Align.CENTER)
         c.drawText(timeText, c1, y + 142f, text)
-        c.drawText(killsText, c2 + 35f, y + 142f, text)
-        val kw = text.measureText(killsText)
-        dst.set(c2 + 35f - kw / 2f - 14f - 56f, y + 142f - 58f, c2 + 35f - kw / 2f - 14f, y + 142f - 2f)
-        c.drawBitmap(skull, null, dst, sprite)
+        c.drawText(killsText, c2 + 32f, y + 142f, text)
+        icon(c, skull, c2 + 32f - text.measureText(killsText) / 2f - 14f - 48f, y + 142f - 58f, 58f)
+        c.drawText(coinsText, c3 + 36f, y + 142f, text)
+        icon(c, coin, c3 + 36f - text.measureText(coinsText) / 2f - 14f - 58f, y + 142f - 58f, 58f)
 
         btnAgain.set(p.centerX() - 290f, t + 446f, p.centerX() + 290f, t + 566f)
         button(c, btnAgain, "TEKRAR OYNA", primary = true)
@@ -825,19 +941,19 @@ class GameView(ctx: Context) : View(ctx) {
 
         // Kapat
         btnClose.set(r - 112f, t + 56f, r, t + 168f)
-        fill.color = GLASS
-        c.drawRoundRect(btnClose, 28f, 28f, fill)
-        line.color = GOLD; line.strokeWidth = 3f
-        c.drawRoundRect(btnClose, 28f, 28f, line)
-        line.color = CREAM; line.strokeWidth = 5f
+        box(c, btnClose.left, btnClose.top, btnClose.right, btnClose.bottom, GLASS, GOLD)
+        // Çarpı: basamak basamak dizilmiş kareler
+        flat.color = CREAM
         val cx = btnClose.centerX(); val cy = btnClose.centerY()
-        c.drawLine(cx - 14f, cy - 14f, cx + 14f, cy + 14f, line)
-        c.drawLine(cx + 14f, cy - 14f, cx - 14f, cy + 14f, line)
+        for (n in -3..3) {
+            c.drawRect(cx + n * P - P / 2f, cy + n * P - P / 2f, cx + n * P + P / 2f, cy + n * P + P / 2f, flat)
+            c.drawRect(cx + n * P - P / 2f, cy - n * P - P / 2f, cx + n * P + P / 2f, cy - n * P + P / 2f, flat)
+        }
 
         // FPS göstergesi
         val y1 = t + 192f
         rowFps.set(l, y1, r, y1 + 124f)
-        font(barlow, 36f, CREAM, Paint.Align.LEFT)
+        font(pxMed, 36f, CREAM, Paint.Align.LEFT)
         c.drawText("FPS göstergesi", l, y1 + 75f, text)
         toggle(c, r - 136f, y1 + 26f, showFps)
         fill.color = LINE
@@ -846,9 +962,9 @@ class GameView(ctx: Context) : View(ctx) {
         // Güncelleme denetimi
         val y2 = y1 + 136f
         val st = Updater.state
-        font(barlow, 36f, CREAM, Paint.Align.LEFT)
+        font(pxMed, 36f, CREAM, Paint.Align.LEFT)
         c.drawText("Güncelleme denetimi", l, y2 + 58f, text)
-        font(barlowMedium, 26f, MUTED, Paint.Align.LEFT)
+        font(pxReg, 26f, MUTED, Paint.Align.LEFT)
         c.drawText(when (st) {
             is UpdateState.Available -> "Sürüm ${BuildConfig.VERSION_NAME} · yeni sürüm ${st.info.name}"
             is UpdateState.Downloading -> "Sürüm ${BuildConfig.VERSION_NAME} · indiriliyor %${st.percent}"
@@ -868,13 +984,9 @@ class GameView(ctx: Context) : View(ctx) {
     }
 
     private fun toggle(c: Canvas, x: Float, y: Float, on: Boolean) {
-        rect.set(x, y, x + 136f, y + 72f)
-        fill.color = if (on) GOLD else INK
-        c.drawRoundRect(rect, 36f, 36f, fill)
-        line.color = if (on) GOLD else TOGGLE_EDGE; line.strokeWidth = 3f
-        c.drawRoundRect(rect, 36f, 36f, line)
-        fill.color = if (on) BG else MUTED
-        c.drawCircle(x + (if (on) 97f else 33f), y + 36f, 27f, fill)
+        box(c, x, y, x + 136f, y + 72f, if (on) GOLD else INK, if (on) GOLD_LIGHT else TOGGLE_EDGE)
+        val kx = x + (if (on) 70f else 12f)
+        box(c, kx, y + 12f, kx + 54f, y + 60f, if (on) BG else MUTED)
     }
 
     private fun font(face: Typeface, size: Float, color: Int, align: Paint.Align, spacing: Float = 0f) {
@@ -923,7 +1035,18 @@ class GameView(ctx: Context) : View(ctx) {
         val ENEMY_FRAME = floatArrayOf(0.11f, 0.14f, 0.13f, 0.11f, 0.14f, 0.15f)
         val ENEMY_CELL = intArrayOf(80, 80, 80, 80, 80, 144)
         val ENEMY_FOOT_Y = intArrayOf(62, 62, 62, 62, 62, 118)
-        const val BOSS_ATTACK_FRAMES = 8
+        /** Saldırı atlasındaki kare sayısı, türe göre (yakın dövüşçülerin yok). */
+        val ENEMY_ATTACK_FRAMES = intArrayOf(0, 0, 0, 9, 9, 8)
+        const val SOUL_FRAMES = 4
+        const val CROW_FRAMES = 8
+        const val DEER_FRAMES = 6
+        /** Kargaların yerden yüksekliği (dünya birimi). */
+        const val CROW_HEIGHT = 170f
+        /** Sıralı çizimde pasif yaratıkların kimliği buradan başlar (canavar numaralarının üstünde). */
+        const val CRIT_ID = 1_000_000
+        /** Piksel tarzı arayüzün basamağı (arayüz birimi): çerçeve kalınlığı ve köşe kırığı. */
+        const val P = 6f
+        const val SOUL = 0xFF8FE9F0.toInt()
         /** Rüzgârda sallanma şeridindeki kare sayısı ve oynatma hızı (kare/saniye). */
         const val WIND_FRAMES = 8
         const val WIND_FPS = 7f

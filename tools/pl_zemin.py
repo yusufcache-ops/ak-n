@@ -13,7 +13,7 @@ SRC = os.path.join(KOK, 'tasarim', 'pixellab')
 CIKTI = os.path.join(KOK, 'app', 'src', 'main', 'res', 'drawable-nodpi')
 
 # Oyunda kullanılan zemin seti (adaylar yan klasörlerde durur)
-ZEMIN = sys.argv[1] if len(sys.argv) > 1 else 'eski'
+ZEMIN = sys.argv[1] if len(sys.argv) > 1 else ''
 RUZGAR_KARE = 8
 meta = json.load(open(os.path.join(SRC, 'zemin', ZEMIN, 'meta.json'), encoding='utf-8'))
 sheet = Image.open(os.path.join(SRC, 'zemin', ZEMIN, 'sheet.png')).convert('RGBA')
@@ -59,3 +59,31 @@ for f in sorted(os.listdir(os.path.join(SRC, 'nesne'))):
         im = im.crop(im.getbbox())
         print('prop_' + ad, im.size)
     im.save(os.path.join(CIKTI, 'prop_' + f))
+
+# Eşyalar ve arayüz simgeleri (tasarim/pixellab/esya): boş kenarları kırpılır, adıyla kaydedilir.
+for f in sorted(os.listdir(os.path.join(SRC, 'esya'))):
+    im = Image.open(os.path.join(SRC, 'esya', f)).convert('RGBA')
+    im = im.crop(im.getbbox())
+    # Oyun alanında kahramana göre fazla büyük duranlar yarıya indirilir (sikkenin büyüğü arayüz simgesi olarak kalır)
+    if f == 'px_spark.png':
+        im = im.resize((im.width // 2, im.height // 2), Image.NEAREST)
+    if f == 'px_coin.png':
+        small = im.resize((im.width // 2, im.height // 2), Image.NEAREST)
+        small.save(os.path.join(CIKTI, 'px_coin_small.png'))
+    im.save(os.path.join(CIKTI, f))
+    print(f[:-4], im.size)
+
+# Kare kare animasyonlar (tasarim/pixellab/kare/<ad>/<n>.png): bütün kareler aynı kutuyla kırpılıp yan yana dizilir.
+for ad in sorted(os.listdir(os.path.join(SRC, 'kare'))):
+    d = os.path.join(SRC, 'kare', ad)
+    frames = [Image.open(os.path.join(d, '%d.png' % i)).convert('RGBA') for i in range(len(os.listdir(d)))]
+    box = None
+    for im in frames:
+        b = im.getbbox()
+        box = b if box is None else (min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3]))
+    w = box[2] - box[0]; h = box[3] - box[1]
+    im = Image.new('RGBA', (w * len(frames), h), (0, 0, 0, 0))
+    for i, fr in enumerate(frames):
+        im.paste(fr.crop(box), (i * w, 0))
+    im.save(os.path.join(CIKTI, ad + '.png'))
+    print(ad, (w, h), 'x', len(frames), 'kare')
