@@ -933,7 +933,8 @@ class World(seed: Long = System.nanoTime()) {
             if (poisonTick <= 0f) {
                 poisonTick = 0f
                 val t = nearestClean(hero.x, hero.y, POISON_REACH, -1)
-                if (t >= 0) { infect(t, hero.x, hero.y - BODY_HEIGHT); poisonTick = poisonEvery() }
+                // Zehir kahramandan atılmaz: kurbanın ayağının dibinde, yerden sızıp gövdesine tırmanır
+                if (t >= 0) { infect(t, ex[t] + (rng.nextFloat() - 0.5f) * 40f, ey[t] + 6f); poisonTick = poisonEvery() }
             }
             poisonBeat -= dt
             if (poisonBeat <= 0f) {
