@@ -812,7 +812,7 @@ class GameView(ctx: Context) : View(ctx) {
         val l = left; val tp = top
         pixel.colorFilter = null
         pixel.alpha = 255
-        // Seken yıldırım: kılıçtan ilk düşmana, oradan düşmandan düşmana kırık çizgiler; her çarptığı yerde kıvılcım patlar
+        // Seken yıldırım: gökten ilk düşmana, oradan düşmandan düşmana kırık çizgiler; her çarptığı yerde kıvılcım patlar
         if (!h.dead && w.charged) {
             // Kılıç yüklü: kahramanın çevresinde küçük kıvılcımlar çakar
             val t = (windTime * 18f).toInt()
@@ -836,7 +836,9 @@ class GameView(ctx: Context) : View(ctx) {
             val grow = (age / ZAP_GROW).coerceAtMost(1f)
             val alpha = if (p < 0.5f) 255 else ((1f - p) / 0.5f * 255f).toInt()
             c.save(); c.scale(1f / ws, 1f / ws)
-            arc(c, x1 * ws, y1 * ws, x2 * ws, y2 * ws, z * 131 + (age * 30f).toInt() * 17, alpha, if (p < 0.5f) 2f else 1f, grow)
+            // Gökten inen (uzun, dik) yıldırım sekmelerden kalındır
+            val sky = y2 - y1 > World.SKY_HEIGHT * 0.8f
+            arc(c, x1 * ws, y1 * ws, x2 * ws, y2 * ws, z * 131 + (age * 30f).toInt() * 17, alpha, (if (p < 0.5f) 2f else 1f) + (if (sky) 1f else 0f), grow)
             c.restore()
             if (grow >= 1f) {
                 pixel.alpha = 255

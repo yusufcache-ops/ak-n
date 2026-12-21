@@ -166,7 +166,7 @@ class World(seed: Long = System.nanoTime()) {
 
     private val pcd = FloatArray(POWER_COUNT)
 
-    // Yıldırım halkaları (kısa ömürlü görsel): (x1, y1) noktasından (x2, y2) noktasına
+    // Yıldırım halkaları (kısa ömürlü görsel): (x1, y1) noktasından (x2, y2) noktasına. İlki gökten iner.
     val zapX1 = FloatArray(MAX_ZAPS)
     val zapY1 = FloatArray(MAX_ZAPS)
     val zapX2 = FloatArray(MAX_ZAPS)
@@ -186,12 +186,13 @@ class World(seed: Long = System.nanoTime()) {
     fun chainEvery(): Float = CHAIN_EVERY - CHAIN_EVERY_STEP * power[BOLT]
 
     /**
-     * Yıldırım zinciri: kılıcın değdiği [first] düşmandan başlar, her seferinde en yakın vurulmamış düşmana seker
+     * Yıldırım zinciri: gökten kılıcın değdiği [first] düşmana iner, oradan her seferinde en yakın vurulmamış düşmana seker
      * ([chainRange] içinde, [chainJumps] kez). Her halka hasar verir ve kısa ömürlü bir yıldırım çizgisi bırakır.
      */
     private fun chain(first: Int) {
         val h = hero
-        var lx = h.x; var ly = h.y - BODY_HEIGHT
+        // İlk yıldırım gökten, kılıcın değdiği düşmanın üstüne iner (hafif yandan, dümdüz değil)
+        var lx = ex[first] + (rng.nextFloat() - 0.5f) * SKY_DRIFT; var ly = ey[first] - SKY_HEIGHT
         var t = first
         var n = 0
         val dmg = chainDamage()
@@ -795,7 +796,7 @@ class World(seed: Long = System.nanoTime()) {
     }
 
     private fun powers(dt: Float) {
-        // Seken Yıldırım: aralıklarla kılıç yüklenir; yüklü kılıcın ilk değdiği düşmandan yıldırım çıkar ve
+        // Seken Yıldırım: aralıklarla kılıç yüklenir; yüklü kılıcın ilk değdiği düşmana gökten yıldırım iner ve
         // düşmandan düşmana seker (bkz. [chain]). Nihai hâlde bekleme yoktur: her vuruş yüklüdür.
         if (power[BOLT] > 0 && !charged) {
             pcd[BOLT] -= dt
@@ -875,6 +876,9 @@ class World(seed: Long = System.nanoTime()) {
         const val SHOCK_TIME = 0.3f
         /** Yıldırımın bir düşmandan ötekine sekmesi arasındaki süre (görsel). */
         const val CHAIN_HOP = 0.06f
+        /** Gökten inen ilk yıldırımın başladığı yükseklik (ekranın üstünde kalır) ve yana kayması. */
+        const val SKY_HEIGHT = 1100f
+        const val SKY_DRIFT = 260f
 
         // Kalıcı karakter yükseltmeleri (sikke sistemi için ayrıldı; oyun içinde sunulmaz)
         const val SKILL_DAMAGE = 0     // Keskin Kılıç: +%25 hasar
