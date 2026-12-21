@@ -87,3 +87,20 @@ for ad in sorted(os.listdir(os.path.join(SRC, 'kare'))):
         im.paste(fr.crop(box), (i * w, 0))
     im.save(os.path.join(CIKTI, ad + '.png'))
     print(ad, (w, h), 'x', len(frames), 'kare')
+
+# Sol üstteki birleşik gösterge (portre çerçevesi + can ve ruh çubukları tek parça, PixelLab'de çizildi):
+# boş kenarlar kırpılır, portre çerçevesiyle çubuklar arasındaki bir piksellik boşluk kapatılır ve kahramanın yüzü
+# çerçevenin iç boşluğuna (31x28) birebir ölçekle yerleştirilir. Çubukların içi oyunda boyanır.
+hud = Image.open(os.path.join(SRC, 'portre', 'hud.png')).convert('RGBA')
+hud = hud.crop(hud.getbbox())
+assert hud.size == (174, 40), hud.size
+px = hud.load()
+for y in range(7, 36):
+    for x in (41, 42):
+        if px[x, y][3] == 0:
+            px[x, y] = (38, 38, 51, 255)
+face = Image.open(os.path.join(SRC, 'portre', 'hero.png')).convert('RGBA').crop((16, 6, 47, 34))
+hud.paste((11, 18, 14, 255), (5, 6, 36, 34))
+hud.paste(face, (5, 6), face)
+hud.save(os.path.join(CIKTI, 'px_hud.png'))
+print('px_hud', hud.size)

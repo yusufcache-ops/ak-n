@@ -1,4 +1,5 @@
-Yeni can ve ruh çubukları.
+Sol üstte tek parça gösterge.
 
-- Can çubuğu: altın uçlu taş çerçeve ve kalp simgesi; can değeri çubuğun içinde
-- Ruh (tecrübe) çubuğu: ince gümüş çerçeve, solunda ruh simgesi, sağında seviye
+- Kahramanın portresi, can ve ruh çubukları tek bir bileşen: demir çerçeve, altın köşeler
+- Dolgular yeniden tasarlandı: üstte ışık, altta gölge, ucunda parlak çizgi
+- Can değeri ve seviye çubukların içinde yazıyor

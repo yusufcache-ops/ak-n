@@ -106,10 +106,8 @@ class GameView(ctx: Context) : View(ctx) {
     private lateinit var soul: Bitmap
     private lateinit var coin: Bitmap
     private lateinit var coinSmall: Bitmap
-    // Can ve ruh çubuklarının çerçeveleri (PixelLab) ve kalp simgesi
-    private lateinit var barHp: Bitmap
-    private lateinit var barXp: Bitmap
-    private lateinit var heart: Bitmap
+    /** Sol üstteki birleşik gösterge: portre + can ve ruh çubuklarının çerçevesi tek görsel (PixelLab). */
+    private lateinit var hud: Bitmap
     private lateinit var potion: Bitmap
     private lateinit var crow: Bitmap
     private lateinit var deer: Bitmap
@@ -152,9 +150,7 @@ class GameView(ctx: Context) : View(ctx) {
         soul = raw(R.drawable.px_soul)
         coin = raw(R.drawable.px_coin)
         coinSmall = raw(R.drawable.px_coin_small)
-        barHp = raw(R.drawable.px_bar_hp)
-        barXp = raw(R.drawable.px_bar_xp)
-        heart = raw(R.drawable.px_heart)
+        hud = raw(R.drawable.px_hud)
         potion = raw(R.drawable.px_potion)
         crow = raw(R.drawable.px_crow)
         deer = raw(R.drawable.px_deer)
@@ -751,50 +747,22 @@ class GameView(ctx: Context) : View(ctx) {
         val w = world
         val pl = padL
 
-        // Can çubuğu (sol üst) ve altında ruh (tecrübe) çubuğu: çerçeveler PixelLab'de çizildi, dolgu içlerine boyanır.
-        // Bir sanat pikseli BAR arayüz birimidir; dolgunun yeri çerçeve görselindeki iç boşluğun ölçüleridir.
+        // Sol üst: tek parça gösterge. Portre ve çerçeve tek görseldir; can ve ruh (tecrübe) dolguları çubukların
+        // içine boyanır. Bir sanat pikseli BAR arayüz birimidir; dolguların yeri görseldeki iç boşlukların ölçüleridir.
         refreshStats()
-        val hx = pl + 58f; val hy = 46f
+        val gy = 40f
         pixel.colorFilter = null; pixel.alpha = 255
-        dst.set(hx, hy, hx + barHp.width * BAR, hy + barHp.height * BAR)
-        c.drawBitmap(barHp, null, dst, pixel)
-        val frac = (w.hero.hp / World.HERO_HP).coerceIn(0f, 1f)
-        val hl = hx + HP_IN_L * BAR; val ht = hy + HP_IN_T * BAR; val hb = hy + HP_IN_B * BAR
-        if (frac > 0f) {
-            // Dolgu tam sanat pikseli adımlarıyla ilerler
-            val x1 = hl + Math.round((HP_IN_R - HP_IN_L) * frac) * BAR
-            flat.color = HP_RED
-            c.drawRect(hl, ht, x1, hb, flat)
-            flat.color = HP_SHINE
-            c.drawRect(hl, ht, x1, ht + 2f * BAR, flat)
-            flat.color = HP_DARK
-            c.drawRect(hl, hb - BAR, x1, hb, flat)
-        }
-        icon(c, heart, pl, hy + (barHp.height * BAR - heart.height * BAR) / 2f, heart.height * BAR)
-        font(pxMed, 24f, CREAM, Paint.Align.CENTER)
-        shadowText(c, hpText, (hl + hx + HP_IN_R * BAR) / 2f, hb - 5f, 2f)
-
-        val xx = pl + 58f; val xy = hy + barHp.height * BAR + 4f
-        dst.set(xx, xy, xx + barXp.width * BAR, xy + barXp.height * BAR)
-        c.drawBitmap(barXp, null, dst, pixel)
-        val xf = (w.xp / w.xpNeed().toFloat()).coerceIn(0f, 1f)
-        if (xf > 0f) {
-            val xl = xx + XP_IN_L * BAR; val xt = xy + XP_IN_T * BAR
-            val x1 = xl + Math.round((XP_IN_R - XP_IN_L) * xf) * BAR
-            flat.color = SOUL
-            c.drawRect(xl, xt, x1, xy + XP_IN_B * BAR, flat)
-            flat.color = HP_SHINE
-            c.drawRect(xl, xt, x1, xt + BAR, flat)
-        }
-        // Ruh simgesi (şeridin ilk karesi) çubuğun solunda, seviye sağında
-        src.set(0, 0, soul.width / SOUL_FRAMES, soul.height)
-        dst.set(pl + 2f, xy - 6f, pl + 2f + soul.width / SOUL_FRAMES * 2f, xy - 6f + soul.height * 2f)
-        c.drawBitmap(soul, src, dst, pixel)
-        font(pxMed, 30f, SOUL, Paint.Align.LEFT)
-        shadowText(c, levelText, xx + barXp.width * BAR + 14f, xy + barXp.height * BAR - 9f, 2f)
+        dst.set(pl, gy, pl + hud.width * BAR, gy + hud.height * BAR)
+        c.drawBitmap(hud, null, dst, pixel)
+        barFill(c, pl, gy + HP_ROW * BAR, w.hero.hp / World.HERO_HP, HP_LIGHT, HP_RED, HP_DEEP)
+        barFill(c, pl, gy + XP_ROW * BAR, w.xp / w.xpNeed().toFloat(), SOUL_LIGHT, SOUL, SOUL_DEEP)
+        val mid = pl + (BAR_L + BAR_R) / 2f * BAR
+        font(pxMed, 23f, CREAM, Paint.Align.CENTER)
+        shadowText(c, hpText, mid, gy + (HP_ROW + BAR_ROWS) * BAR - 5f, 2f)
+        shadowText(c, levelText, mid, gy + (XP_ROW + BAR_ROWS) * BAR - 5f, 2f)
         if (showFps) {
             font(pxReg, 24f, MUTED, Paint.Align.LEFT)
-            shadowText(c, fpsText, pl, xy + barXp.height * BAR + 40f, 2f)
+            shadowText(c, fpsText, pl, gy + hud.height * BAR + 36f, 2f)
         }
 
         // Süre (üst orta)
@@ -883,6 +851,26 @@ class GameView(ctx: Context) : View(ctx) {
             c.drawRect(l + P, t, r - P, b, flat)
             c.drawRect(l, t + P, r, b - P, flat)
         }
+    }
+
+    /**
+     * Çubuğun dolgusu: [frac] kadarı dolu, tam sanat pikseli adımlarıyla ilerler. Üstte açık bir şerit, altta koyu bir
+     * gölge ve ucunda parlak bir çizgi vardır (piksel art gölgelendirme). [x0] göstergenin sol kenarı, [top] dolgunun üstü.
+     */
+    private fun barFill(c: Canvas, x0: Float, top: Float, frac: Float, light: Int, base: Int, deep: Int) {
+        val n = Math.round((BAR_R - BAR_L) * frac.coerceIn(0f, 1f))
+        if (n <= 0) return
+        val l = x0 + BAR_L * BAR
+        val r = l + n * BAR
+        flat.color = base
+        c.drawRect(l, top, r, top + BAR_ROWS * BAR, flat)
+        flat.color = light
+        c.drawRect(l, top + BAR, r, top + 2f * BAR, flat)
+        flat.color = deep
+        c.drawRect(l, top + (BAR_ROWS - 2) * BAR, r, top + BAR_ROWS * BAR, flat)
+        // Uçtaki parlak çizgi: dolgunun nerede bittiği bir bakışta görülür
+        flat.color = light
+        c.drawRect(r - BAR, top, r, top + BAR_ROWS * BAR, flat)
     }
 
     /** Piksel simge: [h] birim yüksekliğinde, yumuşatmadan (sol üst köşesi x, y). */
@@ -1074,9 +1062,15 @@ class GameView(ctx: Context) : View(ctx) {
         /** Piksel tarzı arayüzün basamağı (arayüz birimi): çerçeve kalınlığı ve köşe kırığı. */
         const val P = 6f
         const val SOUL = 0xFF8FE9F0.toInt()
-        const val HP_DARK = 0x40000000
-        /** Çubuk çerçevelerinde bir sanat pikselinin arayüz birimi ve dolgu boşluğunun çerçeve görselindeki yeri (sanat pikseli). */
+        const val SOUL_LIGHT = 0xFFD2FBFD.toInt()
+        const val SOUL_DEEP = 0xFF4FAFC2.toInt()
+        const val HP_LIGHT = 0xFFE8695C.toInt()
+        const val HP_DEEP = 0xFF8C2824.toInt()
+        /** Göstergede bir sanat pikselinin arayüz birimi. */
         const val BAR = 3f
+        /** Çubukların iç boşluğu, gösterge görselinde (sanat pikseli): sol ve sağ sütun, can ve ruh çubuğunun üst satırı, satır sayısı. */
+        const val BAR_L = 47; const val BAR_R = 169
+        const val HP_ROW = 7; const val XP_ROW = 24; const val BAR_ROWS = 8
         const val HP_IN_L = 9; const val HP_IN_R = 149; const val HP_IN_T = 9; const val HP_IN_B = 18
         const val XP_IN_L = 4; const val XP_IN_R = 156; const val XP_IN_T = 4; const val XP_IN_B = 10
         /** Rüzgârda sallanma şeridindeki kare sayısı ve oynatma hızı (kare/saniye). */
