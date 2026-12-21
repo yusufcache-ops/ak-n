@@ -236,9 +236,30 @@ class AkinTest {
                 assertTrue(Terrain.propY(ix, iy) in iy * Terrain.TILE..(iy + 1) * Terrain.TILE)
             }
         }
-        // Yaklaşık her beş karoda bir süs: ne boş ne kalabalık
+        // Yaklaşık her dört hücrede bir süs: ne boş ne kalabalık
         val ratio = count / (81f * 81f)
-        assertTrue(ratio > 0.15f && ratio < 0.25f)
+        assertTrue(ratio > 0.2f && ratio < 0.3f)
+    }
+
+    @Test fun zeminYollariSabitVeSeyrek() {
+        var dirt = 0
+        for (x in -150..150) for (y in -150..150) {
+            val d = Terrain.isDirt(x, y)
+            assertEquals(d, Terrain.isDirt(x, y))
+            if (d) dirt++
+        }
+        // Yollar arazinin küçük bir kısmını kaplar ama vardır
+        val share = dirt / (301f * 301f)
+        assertTrue("toprak oranı $share", share > 0.05f && share < 0.3f)
+        // Köşe kodu komşu karolarla uyuşur: bir karonun sağ köşeleri, sağındaki karonun sol köşeleridir
+        for (x in -40..40) for (y in -40..40) {
+            val a = Terrain.groundCode(x, y); val b = Terrain.groundCode(x + 1, y)
+            assertEquals((a shr 2) and 1, (b shr 3) and 1) // KD = sağdakinin KB'si
+            assertEquals(a and 1, (b shr 1) and 1)          // GD = sağdakinin GB'si
+            val c = Terrain.groundCode(x, y + 1)
+            assertEquals((a shr 1) and 1, (c shr 3) and 1) // GB = alttakinin KB'si
+            assertEquals(a and 1, (c shr 2) and 1)          // GD = alttakinin KD'si
+        }
     }
 
     @Test fun guncellemeYalnizDahaYeniSurumuGorur() {

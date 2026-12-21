@@ -76,16 +76,16 @@ class GameView(ctx: Context) : View(ctx) {
 
     // ---------------------------------------------------------------- varlıklar
 
-    private lateinit var grass: Array<Bitmap>
+    /** Zemin atlası: 16 karo yan yana, sırası Terrain.groundCode. */
+    private lateinit var ground: Bitmap
+    /** Süs görselleri, Terrain'deki süs kodu sırasıyla (0 boş). Tabanı görselin alt kenarıdır. */
+    private lateinit var props: Array<Bitmap?>
     // Kahraman (PixelLab piksel art): atlasta satır = yön (World.dir8 sırası), sütun = kare, hücre CELL piksel
     private lateinit var heroIdle: Bitmap
     private lateinit var heroWalk: Bitmap
     private lateinit var heroAttack: Bitmap
     private lateinit var heroDeath: Bitmap
     private lateinit var spark: Bitmap
-    private lateinit var tree: Bitmap
-    private lateinit var rock: Bitmap
-    private lateinit var bush: Bitmap
     private lateinit var skull: Bitmap
     // Canavarlar (PixelLab): yürüyüş atlası satır = yön (World.dir4 sırası); ölüm atlası tek satır (hayaletin yok, solarak kaybolur)
     private lateinit var enemyWalk: Array<Bitmap>
@@ -105,16 +105,17 @@ class GameView(ctx: Context) : View(ctx) {
     }
 
     private fun loadSprites() {
-        grass = arrayOf(bmp(R.drawable.tile_grass_a, 256f), bmp(R.drawable.tile_grass_b, 256f))
+        ground = raw(R.drawable.ground)
+        props = arrayOf(
+            null, raw(R.drawable.prop_tree), raw(R.drawable.prop_rock), raw(R.drawable.prop_bush), raw(R.drawable.prop_gravestone),
+            raw(R.drawable.prop_bones), raw(R.drawable.prop_wall), raw(R.drawable.prop_torch),
+        )
         // Piksel art olduğu gibi yüklenir; çizerken tam sayı katıyla, yumuşatmadan büyütülür
         heroIdle = raw(R.drawable.hero_idle)
         heroWalk = raw(R.drawable.hero_walk)
         heroAttack = raw(R.drawable.hero_attack)
         heroDeath = raw(R.drawable.hero_death)
         spark = bmp(R.drawable.fx_hit_spark, 96f)
-        tree = bmp(R.drawable.prop_tree, 192f)
-        rock = bmp(R.drawable.prop_rock, 100f)
-        bush = bmp(R.drawable.prop_bush, 96f)
         skull = bmp(R.drawable.ui_skull, 56f, us)
         enemyWalk = arrayOf(raw(R.drawable.skeleton_walk), raw(R.drawable.ghoul_walk), raw(R.drawable.wraith_walk))
         enemyDeath = arrayOf(raw(R.drawable.skeleton_death), raw(R.drawable.ghoul_death), null)
@@ -137,7 +138,6 @@ class GameView(ctx: Context) : View(ctx) {
     private val dstPx = Rect()
     private val rect = RectF()
     private val dst = RectF()
-    private val tileDst = Rect()
     private val knobClip = Path()
 
     private val pauseBtn = RectF()
@@ -332,20 +332,28 @@ class GameView(ctx: Context) : View(ctx) {
     private var left = 0f
     private var top = 0f
 
-    /** Çimen karoları. Tam piksele oturtulur ki karolar arasında çizgi görünmesin. */
+    /**
+     * Zemin: çimen ve toprak yol karoları (piksel art, tam [k] katıyla).
+     * Her karo dört köşesinin çimen/toprak oluşuna göre atlastan seçilir; kamera piksele oturduğu için karolar tam biter.
+     */
     private fun drawGround(c: Canvas) {
-        val t = Terrain.TILE
-        val l = left; val tp = top
-        val ix0 = floor(l / t).toInt()
-        val iy0 = floor(tp / t).toInt()
-        val ix1 = floor((l + wvW) / t).toInt()
-        val iy1 = floor((tp + wvH) / t).toInt()
-        for (iy in iy0..iy1) for (ix in ix0..ix1) {
-            tileDst.set(
-                Math.round((ix * t - l) * ws), Math.round((iy * t - tp) * ws),
-                Math.round(((ix + 1) * t - l) * ws), Math.round(((iy + 1) * t - tp) * ws),
-            )
-            c.drawBitmap(grass[Terrain.grass(ix, iy)], null, tileDst, sprite)
+        val t = Terrain.GROUND
+        val size = GROUND_PX * k
+        val ix0 = floor(left / t).toInt()
+        val iy0 = floor(top / t).toInt()
+        val ix1 = floor((left + wvW) / t).toInt()
+        val iy1 = floor((top + wvH) / t).toInt()
+        val ox = Math.round(left * ws)
+        val oy = Math.round(top * ws)
+        for (iy in iy0..iy1) {
+            val y = iy * size - oy
+            for (ix in ix0..ix1) {
+                val code = Terrain.groundCode(ix, iy)
+                val x = ix * size - ox
+                src.set(code * GROUND_PX, 0, (code + 1) * GROUND_PX, GROUND_PX)
+                dstPx.set(x, y, x + size, y + size)
+                c.drawBitmap(ground, src, dstPx, pixel)
+            }
         }
     }
 
@@ -422,15 +430,24 @@ class GameView(ctx: Context) : View(ctx) {
                 else -> {
                     val q = PROP_ID - id
                     val x = propX[q] - l; val y = propY[q] - tp
-                    // Konum süsün tabanının ortasıdır
-                    when (propKind[q]) {
-                        Terrain.TREE -> { dst.set(x - 96f, y - 140f, x + 96f, y + 52f); c.drawBitmap(tree, null, dst, sprite) }
-                        Terrain.ROCK -> { dst.set(x - 50f, y - 56f, x + 50f, y + 24f); c.drawBitmap(rock, null, dst, sprite) }
-                        else -> { dst.set(x - 48f, y - 70f, x + 48f, y + 26f); c.drawBitmap(bush, null, dst, sprite) }
-                    }
+                    drawProp(c, props[propKind[q]]!!, x, y)
                 }
             }
         }
+    }
+
+    /** Süsü çizer: görselin alt kenarının ortası (tabanı) dünyadaki (x, y) noktasına gelir. Piksel art, tam [k] katıyla. */
+    private fun drawProp(c: Canvas, b: Bitmap, x: Float, y: Float) {
+        val px = Math.round(x * ws)
+        val py = Math.round(y * ws)
+        val w = b.width * k
+        dstPx.set(px - w / 2, py - b.height * k, px - w / 2 + w, py)
+        pixel.colorFilter = null
+        pixel.alpha = 255
+        c.save()
+        c.scale(1f / ws, 1f / ws)
+        c.drawBitmap(b, null, dstPx, pixel)
+        c.restore()
     }
 
     private fun drawEnemy(c: Canvas, i: Int) {
@@ -775,6 +792,8 @@ class GameView(ctx: Context) : View(ctx) {
         const val IDLE_FRAME = 0.22f
         const val WALK_FRAME = 0.1f
         const val DEATH_FRAME = 0.12f
+        /** Zemin karosunun kenarı (sanat pikseli). */
+        const val GROUND_PX = 32
         const val ENEMY_DEATH_FRAME = 0.08f
         /** Canavarın yürüyüş karesi sayısı ve kare süresi, türe göre (iskelet, hortlak, hayalet). */
         val ENEMY_FRAMES = intArrayOf(6, 8, 6)
@@ -782,7 +801,7 @@ class GameView(ctx: Context) : View(ctx) {
         /** Ölen canavarın solmaya başladığı kalan süre. */
         const val FADE_TIME = 0.35f
         /** Ekranın dışına taşan görseller için pay. */
-        const val CULL = 100f
+        const val CULL = 120f
         const val MAX_PROPS = 96
         const val HERO_ID = Int.MAX_VALUE
         const val PROP_ID = -1

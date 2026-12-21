@@ -407,17 +407,23 @@ class Joystick(val radius: Float = 100f, private val deadZone: Float = 0.12f) {
 }
 
 /**
- * Sonsuz arazi: karolar ve üstündeki süsler (ağaç, kaya, çalı) konuma bağlı sabit rastgelelikle belirlenir,
+ * Sonsuz arazi: zemin (çimen ve toprak yollar) ile üstündeki süsler konuma bağlı sabit rastgelelikle belirlenir,
  * yani aynı yere her dönüşte aynı şeyler görülür ve hiçbir şey saklanmaz.
  */
 object Terrain {
-    /** Bir zemin karosunun kenarı (dünya birimi). */
+    /** Süslerin yerleştirildiği hücrenin kenarı (dünya birimi): her hücrede en fazla bir süs olur. */
     const val TILE = 256f
+    /** Bir zemin karosunun kenarı (dünya birimi; 32 sanat pikseli). */
+    const val GROUND = 64f
 
     const val NONE = 0
     const val TREE = 1
     const val ROCK = 2
     const val BUSH = 3
+    const val GRAVE = 4
+    const val BONES = 5
+    const val WALL = 6
+    const val TORCH = 7
 
     /** Karo (ix, iy) ve tuz için 0..1 arası sabit değer. */
     fun rand(ix: Int, iy: Int, salt: Int): Float {
@@ -427,22 +433,54 @@ object Terrain {
         return (h and 0xFFFFFF) / 16777216f
     }
 
-    /** Karodaki çimen çeşidi: 0 ya da 1. */
-    fun grass(ix: Int, iy: Int): Int = if (rand(ix, iy, 1) < 0.5f) 0 else 1
+    /** Yumuşak gürültü: (x, y) noktasında 0..1; [PATH_PERIOD] karoda bir değişir. */
+    private fun noise(x: Int, y: Int): Float {
+        val gx = Math.floorDiv(x, PATH_PERIOD); val gy = Math.floorDiv(y, PATH_PERIOD)
+        var fx = Math.floorMod(x, PATH_PERIOD) / PATH_PERIOD.toFloat()
+        var fy = Math.floorMod(y, PATH_PERIOD) / PATH_PERIOD.toFloat()
+        fx = fx * fx * (3f - 2f * fx); fy = fy * fy * (3f - 2f * fy)
+        val a = rand(gx, gy, 9); val b = rand(gx + 1, gy, 9)
+        val c = rand(gx, gy + 1, 9); val d = rand(gx + 1, gy + 1, 9)
+        return (a + (b - a) * fx) * (1f - fy) + (c + (d - c) * fx) * fy
+    }
 
-    /** Karodaki süs. Başlangıç noktasının çevresi boş bırakılır. */
+    /**
+     * Zemin karolarının köşesi (vx, vy) toprak mı. Gürültünün orta değerine yakın yerler toprak sayılır:
+     * bu, arazide kıvrılarak dolaşan yollar verir.
+     */
+    fun isDirt(vx: Int, vy: Int): Boolean {
+        val n = noise(vx, vy)
+        return n > 0.5f - PATH_WIDTH && n < 0.5f + PATH_WIDTH
+    }
+
+    /**
+     * Karonun (ix, iy) köşe kodu: KB*8 + KD*4 + GB*2 + GD, köşe çimense 1, topraksa 0.
+     * Zemin atlasında karo bu sıradadır (0 = tamamı toprak, 15 = tamamı çimen).
+     */
+    fun groundCode(ix: Int, iy: Int): Int =
+        (if (isDirt(ix, iy)) 0 else 8) + (if (isDirt(ix + 1, iy)) 0 else 4) +
+            (if (isDirt(ix, iy + 1)) 0 else 2) + (if (isDirt(ix + 1, iy + 1)) 0 else 1)
+
+    /** Hücredeki süs. Başlangıç noktasının çevresi boş bırakılır. */
     fun prop(ix: Int, iy: Int): Int {
         if (ix in -1..0 && iy in -1..0) return NONE
         val r = rand(ix, iy, 2)
         return when {
-            r < 0.07f -> TREE
-            r < 0.14f -> ROCK
-            r < 0.20f -> BUSH
+            r < 0.06f -> TREE
+            r < 0.11f -> ROCK
+            r < 0.16f -> BUSH
+            r < 0.19f -> GRAVE
+            r < 0.22f -> BONES
+            r < 0.24f -> WALL
+            r < 0.25f -> TORCH
             else -> NONE
         }
     }
 
-    /** Süsün dünyadaki yeri (tabanının ortası): karonun kenarlarından uzak, sabit bir nokta. */
+    /** Süsün dünyadaki yeri (tabanının ortası): hücrenin kenarlarından uzak, sabit bir nokta. */
     fun propX(ix: Int, iy: Int): Float = ix * TILE + 56f + rand(ix, iy, 3) * (TILE - 112f)
     fun propY(ix: Int, iy: Int): Float = iy * TILE + 56f + rand(ix, iy, 4) * (TILE - 112f)
+
+    private const val PATH_PERIOD = 12
+    private const val PATH_WIDTH = 0.045f
 }

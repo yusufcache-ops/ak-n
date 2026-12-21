@@ -1,7 +1,5 @@
-Yeni düşmanlar: ölüler ordusu (piksel art).
+Yeni arazi (piksel art).
 
-- İskelet: zayıf ve kalabalık
-- Hortlak: yavaş, dayanıklı, üç vuruşta ölür (40. saniyeden sonra gelir)
-- Hayalet: hızlı, süzülerek gelir, ölünce yükselip kaybolur (20. saniyeden sonra gelir)
-- Canavarlar kahramana doğru 4 yönde yürüyor ve ölürken yere düşüyor
-- Zemin, süsler ve arayüz henüz eski tarzda; sırada onlar var
+- Zemin: koyu çimen ve arazide kıvrılarak dolaşan toprak yollar
+- Yeni süsler: kuru ağaç, yosunlu kaya, dikenli çalı, mezar taşı, kemik yığını, yıkık duvar, meşale
+- Arayüz henüz eski tarzda; sırada efektler, ganimet ve arayüz var
