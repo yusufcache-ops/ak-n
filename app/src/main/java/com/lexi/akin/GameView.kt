@@ -39,11 +39,18 @@ class GameView(ctx: Context) : View(ctx) {
     private val stick = Joystick(radius = STICK_TRAVEL)
     private val prefs = ctx.getSharedPreferences("akin", Context.MODE_PRIVATE)
 
-    private enum class Screen { GAME, PAUSE, SETTINGS, OVER, LEVELUP }
+    private enum class Screen { MENU, GAME, PAUSE, SETTINGS, OVER, LEVELUP }
 
     private var running = false
     private var lastNanos = 0L
-    private var screen = Screen.GAME
+    private var screen = Screen.MENU
+    /** Ayarlar kapanınca dönülecek ekran (ana menü ya da duraklatma). */
+    private var settingsFrom = Screen.PAUSE
+    private var viewPxW = 0; private var viewPxH = 0
+    private lateinit var menuBg: Bitmap
+    private var bestTime = prefs.getInt("bestTime", -1)
+    private var bestKills = prefs.getInt("bestKills", 0)
+    private var recordText = ""
     private var showFps = prefs.getBoolean("fps", true)
 
     /**
@@ -151,6 +158,7 @@ class GameView(ctx: Context) : View(ctx) {
         )
         // Piksel art olduğu gibi yüklenir; çizerken tam sayı katıyla, yumuşatmadan büyütülür
         heroIdle = raw(R.drawable.hero_idle)
+        menuBg = raw(R.drawable.menu_bg)
         heroWalk = raw(R.drawable.hero_walk)
         heroAttack = raw(R.drawable.hero_attack)
         heroDeath = raw(R.drawable.hero_death)
@@ -213,6 +221,10 @@ class GameView(ctx: Context) : View(ctx) {
 
     private val pauseBtn = RectF()
     private val btnResume = RectF()
+    private val btnPlay = RectF()
+    private val btnUpgrades = RectF()
+    private val btnMenuSettings = RectF()
+    private val btnToMenu = RectF()
     private val btnSettings = RectF()
     private val btnClose = RectF()
     private val rowFps = RectF()
@@ -248,9 +260,11 @@ class GameView(ctx: Context) : View(ctx) {
     /** Geri tuşu: ayarlar -> duraklatma -> oyun; oyundayken duraklatır. */
     fun onBack(): Boolean {
         screen = when (screen) {
+            // Ana menüde geri tuşu uygulamadan çıkar
+            Screen.MENU -> return false
             Screen.GAME -> Screen.PAUSE
             Screen.PAUSE -> Screen.GAME
-            Screen.SETTINGS -> Screen.PAUSE
+            Screen.SETTINGS -> settingsFrom
             Screen.OVER -> Screen.OVER
             // Yetenek seçmeden çıkılmaz
             Screen.LEVELUP -> Screen.LEVELUP
@@ -263,6 +277,22 @@ class GameView(ctx: Context) : View(ctx) {
         stickPointer = -1
         stick.up()
         world.moveX = 0f; world.moveY = 0f
+    }
+
+    /** Ana menü: menüye özel tablo (kamp ateşi başında sürgün); oyun arkada çalışmaz. */
+    private fun openMenu() {
+        world = World()
+        world.viewW = wvW; world.viewH = wvH
+        recordText = if (bestTime < 0) "Henüz oynanmadı" else "${clock(bestTime)}  ·  $bestKills öldürme"
+        screen = Screen.MENU
+    }
+
+    /** Oyun bitince rekoru saklar (en uzun süre; o oyundaki öldürme sayısıyla birlikte). */
+    private fun saveRecord() {
+        val sec = world.time.toInt()
+        if (sec <= bestTime) return
+        bestTime = sec; bestKills = world.kills
+        prefs.edit().putInt("bestTime", bestTime).putInt("bestKills", bestKills).apply()
     }
 
     private fun newGame() {
@@ -281,9 +311,12 @@ class GameView(ctx: Context) : View(ctx) {
         ws = k / 2f
         us = h / UI_H
         viewW = w / us
+        viewPxW = w; viewPxH = h
         wvW = w / ws; wvH = h / ws
         world.viewW = wvW; world.viewH = wvH
         if (reload) loadSprites()
+        // İlk açılışta ana menü kurulur (ekran boyutu belli olunca)
+        if (screen == Screen.MENU) openMenu()
         placeStick()
     }
 
@@ -338,11 +371,16 @@ class GameView(ctx: Context) : View(ctx) {
 
     private fun menuTap(x: Float, y: Float) {
         when (screen) {
+            Screen.MENU -> when {
+                btnPlay.contains(x, y) -> newGame()
+                btnMenuSettings.contains(x, y) -> { settingsFrom = Screen.MENU; screen = Screen.SETTINGS }
+            }
             Screen.PAUSE -> when {
                 btnResume.contains(x, y) -> screen = Screen.GAME
-                btnSettings.contains(x, y) -> screen = Screen.SETTINGS
+                btnSettings.contains(x, y) -> { settingsFrom = Screen.PAUSE; screen = Screen.SETTINGS }
+                btnToMenu.contains(x, y) -> openMenu()
             }
-            Screen.OVER -> if (btnAgain.contains(x, y)) newGame()
+            Screen.OVER -> if (btnAgain.contains(x, y)) newGame() else if (btnToMenu.contains(x, y)) openMenu()
             Screen.LEVELUP -> for (j in 0 until world.offerCount) if (cards[j].contains(x, y)) {
                 world.pick(j)
                 // Bir kerede birden çok seviye atlandıysa pencere yeni seçeneklerle açık kalır
@@ -350,7 +388,7 @@ class GameView(ctx: Context) : View(ctx) {
                 break
             }
             Screen.SETTINGS -> when {
-                btnClose.contains(x, y) -> screen = Screen.PAUSE
+                btnClose.contains(x, y) -> screen = settingsFrom
                 rowFps.contains(x, y) -> {
                     showFps = !showFps
                     prefs.edit().putBoolean("fps", showFps).apply()
@@ -377,9 +415,13 @@ class GameView(ctx: Context) : View(ctx) {
             frameDt = dt.coerceAtMost(World.MAX_DT)
             windTime += dt.coerceAtMost(World.MAX_DT)
             world.update(dt)
-            if (world.over) { screen = Screen.OVER; releaseStick() }
+            if (world.over) { saveRecord(); screen = Screen.OVER; releaseStick() }
             else if (world.pendingChoices > 0) { screen = Screen.LEVELUP; releaseStick() }
         }
+
+        val inMenu = screen == Screen.MENU || (screen == Screen.SETTINGS && settingsFrom == Screen.MENU)
+        // Menü tablosunun hareketi (ateş, kıvılcım, sis) bu saatle akar
+        if (inMenu) windTime += dt.coerceAtMost(World.MAX_DT)
 
         fpsFrames++; fpsTime += dt
         if (fpsTime >= 0.5f) {
@@ -393,15 +435,17 @@ class GameView(ctx: Context) : View(ctx) {
         top = Math.round((world.camY - wvH / 2f) * ws) / ws
 
         // Dünya
-        drawGround(c)
-        c.save()
-        c.scale(ws, ws)
-        drawAura(c)
-        drawPuddles(c)
-        drawFallen(c)
-        drawSorted(c)
-        drawEffects(c)
-        c.restore()
+        if (inMenu) drawMenuScene(c) else {
+            drawGround(c)
+            c.save()
+            c.scale(ws, ws)
+            drawAura(c)
+            drawPuddles(c)
+            drawFallen(c)
+            drawSorted(c)
+            drawEffects(c)
+            c.restore()
+        }
 
         // Arayüz
         c.save()
@@ -413,6 +457,7 @@ class GameView(ctx: Context) : View(ctx) {
             Screen.SETTINGS -> drawSettings(c)
             Screen.OVER -> drawOver(c)
             Screen.LEVELUP -> drawLevelUp(c)
+            Screen.MENU -> drawMenu(c)
             Screen.GAME -> {}
         }
         c.restore()
@@ -1565,14 +1610,112 @@ class GameView(ctx: Context) : View(ctx) {
         }
     }
 
+    /**
+     * Ana menünün tablosu: ekranı kaplar (oran farkı kenarlardan kırpılır, pikseller yumuşatılmaz). Üstünde canlı parçalar:
+     * kamp ateşinin titreyen alevi, yükselen kıvılcımlar ve gökte geçen yarasalar. Hepsi tablonun piksel
+     * ızgarasında, zamandan hesaplanır.
+     */
+    private fun drawMenuScene(c: Canvas) {
+        val bw = menuBg.width; val bh = menuBg.height
+        // Bir tablo pikseli ekranda kaç piksel: ekranı kaplayacak en küçük oran
+        val sc = maxOf(viewPxW / bw.toFloat(), viewPxH / bh.toFloat())
+        val ox = (viewPxW - bw * sc) / 2f; val oy = (viewPxH - bh * sc) / 2f
+        pixel.colorFilter = null; pixel.alpha = 255
+        dst.set(ox, oy, ox + bw * sc, oy + bh * sc)
+        c.drawBitmap(menuBg, null, dst, pixel)
+        val t = windTime
+        c.save()
+        c.translate(ox, oy); c.scale(sc, sc)
+        val tick = (t * 12f).toInt()
+        // Gökte ağır ağır geçen yarasalar: kanat çırpan küçük siluetler
+        flat.color = MENU_DIM; flat.alpha = 255
+        for (j in 0 until 3) {
+            val sp = 5f + 2f * j
+            val x = Math.round(((j * 151f + t * sp) % (bw + 40f)) - 20f).toFloat()
+            val y = Math.round(18f + j * 13f + sin(t * 0.7f + j * 2f) * 4f).toFloat()
+            val up = ((t * 5f + j * 0.4f).toInt() % 2 == 0)
+            c.drawRect(x - 1f, y, x + 1f, y + 1f, flat)
+            if (up) { c.drawRect(x - 3f, y - 1f, x - 1f, y, flat); c.drawRect(x + 1f, y - 1f, x + 3f, y, flat) }
+            else { c.drawRect(x - 3f, y + 1f, x - 1f, y + 2f, flat); c.drawRect(x + 1f, y + 1f, x + 3f, y + 2f, flat) }
+        }
+        // Alev: tabandan yukarı daralan, her tikte değişen dil
+        for (row in 0 until 9) {
+            val wide = (4.5f - row * 0.5f) * (0.7f + 0.5f * Terrain.rand(tick, row, 153))
+            val sway = (Terrain.rand(tick / 2, row, 155) - 0.5f) * row * 0.5f
+            flat.color = if (row < 3) FIRE_CORE else if (row < 6) FIRE_MID else FIRE_TIP
+            flat.alpha = 255 - row * 14
+            val y = Math.round(FIRE_Y - row).toFloat()
+            c.drawRect(Math.round(FIRE_X + sway - wide / 2f).toFloat(), y - 1f, Math.round(FIRE_X + sway + wide / 2f).toFloat().coerceAtLeast(Math.round(FIRE_X + sway - wide / 2f) + 1f), y, flat)
+        }
+        // Kıvılcımlar: alevden kopup savrularak yükselir, soğuyup söner
+        for (j in 0 until 10) {
+            val sp = 0.22f + 0.05f * (j % 4)
+            val ph = (t * sp + j * 0.31f) % 1f
+            val lap = (t * sp + j * 0.31f).toInt()
+            val x = FIRE_X + (Terrain.rand(j, lap, 157) - 0.5f) * 8f + sin(ph * 7f + j) * (2f + 5f * ph)
+            val y = FIRE_Y - 6f - ph * (26f + 22f * Terrain.rand(j, lap, 159))
+            flat.color = if (ph < 0.35f) FIRE_CORE else if (ph < 0.7f) FIRE_MID else FIRE_TIP
+            flat.alpha = if (ph > 0.6f) ((1f - ph) / 0.4f * 255f).toInt() else 255
+            c.drawRect(Math.round(x).toFloat(), Math.round(y).toFloat(), Math.round(x) + 1f, Math.round(y) + 1f, flat)
+        }
+        c.restore()
+        flat.alpha = 255
+    }
+
+    /**
+     * Ana menü: solda başlık ve düğmeler, sağda canlı sahnedeki kahraman. Sol taraf yazılar okunsun diye basamak basamak
+     * kararır (yumuşak geçiş yerine piksel tarzı şeritler).
+     */
+    private fun drawMenu(c: Canvas) {
+        // Soldan sağa açılan karartma
+        val bands = 14
+        val bw = viewW * 0.5f / bands
+        for (j in 0 until bands) {
+            flat.color = MENU_DIM; flat.alpha = (170f * (1f - j / bands.toFloat())).toInt()
+            c.drawRect(j * bw, 0f, (j + 1) * bw + 1f, UI_H, flat)
+        }
+        flat.alpha = 255
+        val l = padL + 72f
+        // Başlık
+        font(pxBold, 196f, GOLD, Paint.Align.LEFT, spacing = 0.08f)
+        shadowText(c, "AKIN", l - 6f, 318f, 8f)
+        flat.color = GOLD
+        c.drawRect(l, 356f, l + 560f, 356f + P, flat)
+        flat.color = GOLD_DARK
+        c.drawRect(l, 356f + P, l + 560f, 356f + P + 3f, flat)
+
+        btnPlay.set(l, 420f, l + 560f, 540f)
+        btnUpgrades.set(l, 574f, l + 560f, 684f)
+        btnMenuSettings.set(l, 708f, l + 560f, 818f)
+        button(c, btnPlay, "OYNA", primary = true, size = 48f)
+        // Yükseltmeler henüz yok: soluk durur
+        box(c, btnUpgrades.left, btnUpgrades.top, btnUpgrades.right, btnUpgrades.bottom, PANEL, GOLD_DARK)
+        font(pxBold, 40f, MUTED, Paint.Align.LEFT, spacing = 0.08f)
+        c.drawText("YÜKSELTMELER", btnUpgrades.left + 36f, btnUpgrades.centerY() + 14f, text)
+        font(pxMed, 24f, GOLD_DARK, Paint.Align.RIGHT, spacing = 0.1f)
+        c.drawText("YAKINDA", btnUpgrades.right - 30f, btnUpgrades.centerY() + 9f, text)
+        button(c, btnMenuSettings, "AYARLAR", size = 40f)
+
+        // Rekor
+        font(pxMed, 24f, MUTED, Paint.Align.LEFT, spacing = 0.14f)
+        shadowText(c, "EN İYİ SÜRE", l, 916f, 2f)
+        font(pxBold, 40f, CREAM, Paint.Align.LEFT)
+        shadowText(c, recordText, l, 968f, 3f)
+        // Sürüm
+        font(pxReg, 24f, MUTED, Paint.Align.RIGHT)
+        shadowText(c, "Sürüm ${BuildConfig.VERSION_NAME}", viewW - padR, UI_H - 40f, 2f)
+    }
+
     private fun drawPause(c: Canvas) {
-        val p = panel(c, 760f, 502f)
+        val p = panel(c, 760f, 646f)
         val l = p.left; val t = p.top
         title(c, "DURAKLATILDI", p.centerX(), t + 64f + 56f)
         btnResume.set(l + 64f, t + 174f, l + 696f, t + 294f)
         btnSettings.set(l + 64f, t + 318f, l + 696f, t + 438f)
+        btnToMenu.set(l + 64f, t + 462f, l + 696f, t + 582f)
         button(c, btnResume, "DEVAM ET", primary = true)
         button(c, btnSettings, "AYARLAR")
+        button(c, btnToMenu, "ANA MENÜ")
     }
 
     private fun drawOver(c: Canvas) {
@@ -1598,8 +1741,10 @@ class GameView(ctx: Context) : View(ctx) {
         c.drawText(coinsText, c3 + 36f, y + 142f, text)
         icon(c, coin, c3 + 36f - text.measureText(coinsText) / 2f - 14f - 58f, y + 142f - 58f, 58f)
 
-        btnAgain.set(p.centerX() - 290f, t + 446f, p.centerX() + 290f, t + 566f)
+        btnAgain.set(p.centerX() - 20f - 480f, t + 446f, p.centerX() - 20f, t + 566f)
+        btnToMenu.set(p.centerX() + 20f, t + 446f, p.centerX() + 20f + 480f, t + 566f)
         button(c, btnAgain, "TEKRAR OYNA", primary = true)
+        button(c, btnToMenu, "ANA MENÜ")
     }
 
     private fun drawSettings(c: Canvas) {
@@ -1683,6 +1828,13 @@ class GameView(ctx: Context) : View(ctx) {
         const val STICK_REACH = 1.5f
         /** Arayüzün birim yüksekliği (tasarımdaki ekran). */
         const val UI_H = 1080f
+        /** Ana menü tablosunda kamp ateşinin yeri (tablonun pikseli): alevin tabanı. */
+        const val MENU_DIM = 0xFF05080E.toInt()
+        const val FIRE_CORE = 0xFFFFF2B0.toInt()
+        const val FIRE_MID = 0xFFFFA63A.toInt()
+        const val FIRE_TIP = 0xFFE0481E.toInt()
+        const val FIRE_X = 274f
+        const val FIRE_Y = 135f
 
         // Atlaslar: hücre boyutu, ayakların hücredeki yeri (sanat pikseli) ve kare sayıları
         const val CELL = 80
