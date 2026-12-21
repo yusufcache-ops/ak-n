@@ -813,18 +813,6 @@ class GameView(ctx: Context) : View(ctx) {
         pixel.colorFilter = null
         pixel.alpha = 255
         // Seken yıldırım: gökten ilk düşmana, oradan düşmandan düşmana kırık çizgiler; her çarptığı yerde kıvılcım patlar
-        if (!h.dead && w.charged) {
-            // Kılıç yüklü: kahramanın çevresinde küçük kıvılcımlar çakar
-            val t = (windTime * 18f).toInt()
-            val cx = (h.x - l) * ws; val cy = (h.y - World.BODY_HEIGHT - tp) * ws
-            c.save(); c.scale(1f / ws, 1f / ws)
-            for (j in 0 until 2) {
-                val a = Terrain.rand(t, j, 31) * 6.283f
-                val r0 = 14f * k; val r1 = 30f * k
-                arc(c, cx + cos(a) * r0, cy + sin(a) * r0 * 0.8f, cx + cos(a + 0.5f) * r1, cy + sin(a + 0.5f) * r1 * 0.8f, t * 7 + j, 180, 1f)
-            }
-            c.restore()
-        }
         for (z in 0 until World.MAX_ZAPS) {
             val age = w.zapAge[z]
             // Yaşı eksi olan halkaya yıldırım henüz varmamıştır
