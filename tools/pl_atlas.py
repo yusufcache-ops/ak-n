@@ -26,7 +26,30 @@ def atlas(kaynak, ad, yonler):
     out.save(os.path.join(CIKTI, ad + '.png'))
     print(ad, out.size, n, 'kare x', len(rows), 'yön')
 
+def atlas4(kaynak, ad):
+    """Canavarlar için 4 yön: satırlar doğu, güney, batı, kuzey. Batı, doğunun yatay aynasıdır."""
+    src = os.path.join(KOK, 'tasarim', 'pixellab', kaynak)
+    def kareler(d):
+        fs = sorted(os.listdir(os.path.join(src, d)), key=lambda s: int(s[:-4]))
+        return [Image.open(os.path.join(src, d, f)).convert('RGBA') for f in fs]
+    east = kareler('east')
+    rows = [east, kareler('south'), [im.transpose(Image.FLIP_LEFT_RIGHT) for im in east], kareler('north')]
+    n = max(len(r) for r in rows)
+    out = Image.new('RGBA', (CELL * n, CELL * 4), (0, 0, 0, 0))
+    for y, r in enumerate(rows):
+        for x, im in enumerate(r):
+            assert im.width <= CELL and im.height <= CELL, (ad, im.size)
+            out.paste(im, (x * CELL + (CELL - im.width) // 2, y * CELL + (CELL - im.height) // 2))
+    out.save(os.path.join(CIKTI, ad + '.png'))
+    print(ad, out.size, n, 'kare x 4 yön')
+
 atlas('hero/bekleme', 'hero_idle', YONLER)
 atlas('hero/yuruyus', 'hero_walk', YONLER)
 atlas('hero/kilic_saldirisi', 'hero_attack', YONLER)
 atlas('hero/olum', 'hero_death', ['south'])
+
+atlas4('skeleton/yuruyus', 'skeleton_walk')
+atlas('skeleton/olum', 'skeleton_death', ['south'])
+atlas4('ghoul/yuruyus', 'ghoul_walk')
+atlas('ghoul/olum', 'ghoul_death', ['south'])
+atlas4('wraith/suzulme', 'wraith_walk')

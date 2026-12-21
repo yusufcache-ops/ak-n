@@ -77,7 +77,7 @@ class GameView(ctx: Context) : View(ctx) {
     // ---------------------------------------------------------------- varlıklar
 
     private lateinit var grass: Array<Bitmap>
-    // Kahraman (PixelLab piksel art): atlasta satır = yön (World.dir8 sırası), sütun = kare, hücre HERO_CELL piksel
+    // Kahraman (PixelLab piksel art): atlasta satır = yön (World.dir8 sırası), sütun = kare, hücre CELL piksel
     private lateinit var heroIdle: Bitmap
     private lateinit var heroWalk: Bitmap
     private lateinit var heroAttack: Bitmap
@@ -87,9 +87,9 @@ class GameView(ctx: Context) : View(ctx) {
     private lateinit var rock: Bitmap
     private lateinit var bush: Bitmap
     private lateinit var skull: Bitmap
-    /** [tür][kare] */
-    private lateinit var enemyWalk: Array<Array<Bitmap>>
-    private lateinit var enemyDeath: Array<Bitmap>
+    // Canavarlar (PixelLab): yürüyüş atlası satır = yön (World.dir4 sırası); ölüm atlası tek satır (hayaletin yok, solarak kaybolur)
+    private lateinit var enemyWalk: Array<Bitmap>
+    private lateinit var enemyDeath: Array<Bitmap?>
 
     private fun raw(id: Int): Bitmap =
         BitmapFactory.decodeResource(resources, id, BitmapFactory.Options().apply { inScaled = false })
@@ -116,11 +116,8 @@ class GameView(ctx: Context) : View(ctx) {
         rock = bmp(R.drawable.prop_rock, 100f)
         bush = bmp(R.drawable.prop_bush, 96f)
         skull = bmp(R.drawable.ui_skull, 56f, us)
-        enemyWalk = arrayOf(
-            arrayOf(bmp(R.drawable.enemy_skeleton_walk_1, 96f), bmp(R.drawable.enemy_skeleton_walk_2, 96f)),
-            arrayOf(bmp(R.drawable.enemy_goblin_walk_1, 72f), bmp(R.drawable.enemy_goblin_walk_2, 72f)),
-        )
-        enemyDeath = arrayOf(bmp(R.drawable.enemy_skeleton_death, 96f), bmp(R.drawable.enemy_goblin_death, 72f))
+        enemyWalk = arrayOf(raw(R.drawable.skeleton_walk), raw(R.drawable.ghoul_walk), raw(R.drawable.wraith_walk))
+        enemyDeath = arrayOf(raw(R.drawable.skeleton_death), raw(R.drawable.ghoul_death), null)
     }
 
     // Cinzel değişken yazı tipidir: kullanılan iki kalınlık bir kez hazırlanır
@@ -361,12 +358,21 @@ class GameView(ctx: Context) : View(ctx) {
             if (d <= 0f) continue
             val x = w.ex[i] - l; val y = w.ey[i] - tp
             if (x < -CULL || x > wvW + CULL || y < -CULL || y > wvH + CULL) continue
-            val half = ENEMY_SIZE[w.etype[i]] / 2f
-            sprite.alpha = (d / FADE_TIME * 255f).toInt().coerceIn(0, 255)
-            dst.set(x - half, y - half * 1.66f, x + half, y + half * 0.34f)
-            c.drawBitmap(enemyDeath[w.etype[i]], null, dst, sprite)
+            val type = w.etype[i]
+            val death = enemyDeath[type]
+            val elapsed = World.DYING_TIME - d
+            pixel.colorFilter = null
+            if (death != null) {
+                // Düşme karelerini oynat, son karede kal, sonunda sol
+                pixel.alpha = (d / FADE_TIME * 255f).toInt().coerceIn(0, 255)
+                drawCell(c, death, minOf(DEATH_FRAMES - 1, (elapsed / ENEMY_DEATH_FRAME).toInt()), 0, x, y)
+            } else {
+                // Hayalet: yükselerek kaybolur
+                pixel.alpha = (d / World.DYING_TIME * 255f).toInt().coerceIn(0, 255)
+                drawCell(c, enemyWalk[type], 0, 1, x, y - elapsed * 60f)
+            }
         }
-        sprite.alpha = 255
+        pixel.alpha = 255
         if (w.hero.dead) drawHero(c)
     }
 
@@ -432,22 +438,34 @@ class GameView(ctx: Context) : View(ctx) {
         val x = w.ex[i] - left
         val y = w.ey[i] - top
         val type = w.etype[i]
-        val half = ENEMY_SIZE[type] / 2f
-        val frame = enemyWalk[type][((w.time / ENEMY_FRAME + w.ephase[i] * 2f).toInt()) and 1]
-        // Konum ayakların ortasıdır
-        dst.set(x - half, y - half * 1.66f, x + half, y + half * 0.34f)
-        if (w.hero.x < w.ex[i]) {
-            // Kahramana dönük dursun: görsel yatay aynalanır
-            c.save()
-            c.scale(-1f, 1f, x, y)
-            c.drawBitmap(frame, null, dst, sprite)
-            c.restore()
-        } else c.drawBitmap(frame, null, dst, sprite)
+        val n = ENEMY_FRAMES[type]
+        val col = ((w.time / ENEMY_FRAME[type] + w.ephase[i] * n).toInt()) % n
+        // Kahramana doğru yürür: baktığı yön ona göre seçilir
+        val row = World.dir4(w.hero.x - w.ex[i], w.hero.y - w.ey[i])
+        fill.color = SHADOW
+        c.drawOval(x - 22f, y - 8f, x + 22f, y + 8f, fill)
+        pixel.colorFilter = null
+        pixel.alpha = 255
+        drawCell(c, enemyWalk[type], col, row, x, y)
+    }
+
+    /**
+     * Atlastaki bir hücreyi (piksel art) çizer: hücredeki ayak noktası ekrandaki (x, y) dünya noktasına gelir.
+     * Ekran pikseline oturtulup tam [k] katıyla, yumuşatmadan çizilir. [x], [y] kameraya göre dünya birimidir.
+     */
+    private fun drawCell(c: Canvas, atlas: Bitmap, col: Int, row: Int, x: Float, y: Float) {
+        src.set(col * CELL, row * CELL, (col + 1) * CELL, (row + 1) * CELL)
+        val px = Math.round(x * ws)
+        val py = Math.round(y * ws)
+        dstPx.set(px - FOOT_X * k, py - FOOT_Y * k, px + (CELL - FOOT_X) * k, py + (CELL - FOOT_Y) * k)
+        c.save()
+        c.scale(1f / ws, 1f / ws)
+        c.drawBitmap(atlas, src, dstPx, pixel)
+        c.restore()
     }
 
     /**
      * Kahraman: duruma göre atlas ve kare seçilir, baktığı yön atlasın satırıdır.
-     * Piksel art ekran pikseline oturtulup tam [k] katıyla, yumuşatmadan çizilir.
      */
     private fun drawHero(c: Canvas) {
         val h = world.hero
@@ -473,15 +491,9 @@ class GameView(ctx: Context) : View(ctx) {
         // Hasardan sonraki korunma süresinde yanıp söner
         pixel.alpha = if (!h.dead && h.invuln > 0f && h.hurtTime <= 0f && ((h.invuln * 14f).toInt() and 1) == 0) 120 else 255
 
-        src.set(col * HERO_CELL, row * HERO_CELL, (col + 1) * HERO_CELL, (row + 1) * HERO_CELL)
-        val px = Math.round(x * ws)
-        val py = Math.round(y * ws)
-        // Hücrede ayakların yeri (HERO_FOOT_X, HERO_FOOT_Y) kahramanın konumuna gelir
-        dstPx.set(px - HERO_FOOT_X * k, py - HERO_FOOT_Y * k, px + (HERO_CELL - HERO_FOOT_X) * k, py + (HERO_CELL - HERO_FOOT_Y) * k)
-        c.save()
-        c.scale(1f / ws, 1f / ws)
-        c.drawBitmap(atlas, src, dstPx, pixel)
-        c.restore()
+        drawCell(c, atlas, col, row, x, y)
+        pixel.colorFilter = null
+        pixel.alpha = 255
     }
 
     /** Vuruş kıvılcımları: her şeyin üstünde. */
@@ -752,10 +764,10 @@ class GameView(ctx: Context) : View(ctx) {
         /** Arayüzün birim yüksekliği (tasarımdaki ekran). */
         const val UI_H = 1080f
 
-        // Kahraman atlasları: hücre boyutu, ayakların hücredeki yeri (sanat pikseli) ve kare sayıları
-        const val HERO_CELL = 80
-        const val HERO_FOOT_X = 40
-        const val HERO_FOOT_Y = 62
+        // Atlaslar: hücre boyutu, ayakların hücredeki yeri (sanat pikseli) ve kare sayıları
+        const val CELL = 80
+        const val FOOT_X = 40
+        const val FOOT_Y = 62
         const val IDLE_FRAMES = 4
         const val WALK_FRAMES = 6
         const val ATTACK_FRAMES = 6
@@ -763,7 +775,10 @@ class GameView(ctx: Context) : View(ctx) {
         const val IDLE_FRAME = 0.22f
         const val WALK_FRAME = 0.1f
         const val DEATH_FRAME = 0.12f
-        const val ENEMY_FRAME = 0.2f
+        const val ENEMY_DEATH_FRAME = 0.08f
+        /** Canavarın yürüyüş karesi sayısı ve kare süresi, türe göre (iskelet, hortlak, hayalet). */
+        val ENEMY_FRAMES = intArrayOf(6, 8, 6)
+        val ENEMY_FRAME = floatArrayOf(0.11f, 0.14f, 0.13f)
         /** Ölen canavarın solmaya başladığı kalan süre. */
         const val FADE_TIME = 0.35f
         /** Ekranın dışına taşan görseller için pay. */
@@ -771,8 +786,6 @@ class GameView(ctx: Context) : View(ctx) {
         const val MAX_PROPS = 96
         const val HERO_ID = Int.MAX_VALUE
         const val PROP_ID = -1
-        /** Canavar görselinin kenarı (dünya birimi), türe göre. */
-        val ENEMY_SIZE = floatArrayOf(96f, 72f)
 
         // Tasarımdaki renkler
         const val BG = 0xFF12201A.toInt()

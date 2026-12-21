@@ -152,9 +152,15 @@ class World(seed: Long = System.nanoTime()) {
             // Ekranın köşesinden de uzakta, kahramanın çevresindeki bir çemberde
             val dist = hypot(viewW, viewH) / 2f + SPAWN_MARGIN
             val a = rng.nextFloat() * 2f * PI.toFloat()
-            // Goblinler ilk 20 saniyeden sonra, giderek artan oranda gelir
-            val goblinChance = ((time - 20f) / 100f).coerceIn(0f, 1f) * 0.35f
-            val type = if (rng.nextFloat() < goblinChance) GOBLIN else SKELETON
+            // Hayaletler 20., hortlaklar 40. saniyeden sonra, giderek artan oranda gelir
+            val wraithChance = ((time - 20f) / 100f).coerceIn(0f, 1f) * 0.25f
+            val ghoulChance = ((time - 40f) / 120f).coerceIn(0f, 1f) * 0.2f
+            val r = rng.nextFloat()
+            val type = when {
+                r < wraithChance -> WRAITH
+                r < wraithChance + ghoulChance -> GHOUL
+                else -> SKELETON
+            }
             addEnemy(type, hero.x + cos(a) * dist, hero.y + sin(a) * dist)
         }
     }
@@ -327,7 +333,7 @@ class World(seed: Long = System.nanoTime()) {
         const val KNOCKBACK = 46f
 
         const val MAX_ENEMIES = 400
-        const val DYING_TIME = 0.7f
+        const val DYING_TIME = 0.9f
         const val SEPARATION = 0.6f
         const val SPAWN_MARGIN = 140f
         const val SPAWN_SLOW = 1.1f
@@ -347,11 +353,17 @@ class World(seed: Long = System.nanoTime()) {
             return ((step % 8) + 8) % 8
         }
 
+        /** Yön vektörünü 4 yönden birine çevirir: 0 doğu, 1 güney, 2 batı, 3 kuzey (canavarlar için). */
+        fun dir4(x: Float, y: Float): Int =
+            if (x * x >= y * y) (if (x >= 0f) 0 else 2) else (if (y >= 0f) 1 else 3)
+
         const val SKELETON = 0
-        const val GOBLIN = 1
+        const val GHOUL = 1
+        const val WRAITH = 2
         val TYPES = arrayOf(
-            EnemyType(speed = 150f, hp = 10f, damage = 8f, radius = 26f),  // iskelet: zayıf, kalabalık
-            EnemyType(speed = 235f, hp = 14f, damage = 6f, radius = 20f),  // goblin: hızlı, küçük, iki vuruşta ölür
+            EnemyType(speed = 150f, hp = 10f, damage = 8f, radius = 22f),   // iskelet: zayıf, kalabalık
+            EnemyType(speed = 95f, hp = 30f, damage = 14f, radius = 28f),   // hortlak: yavaş, dayanıklı, üç vuruşta ölür
+            EnemyType(speed = 235f, hp = 10f, damage = 6f, radius = 20f),   // hayalet: hızlı, kırılgan
         )
     }
 }

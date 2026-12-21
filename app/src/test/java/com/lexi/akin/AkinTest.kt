@@ -129,22 +129,30 @@ class AkinTest {
         assertTrue(w.edying.take(w.enemyCount).all { it == 0f })
     }
 
-    @Test fun goblinIkiVurustaOlurVeGeriSavrulur() {
+    @Test fun hortlakUcVurustaOlurVeGeriSavrulur() {
         val w = World(1)
-        w.addEnemy(World.GOBLIN, 100f, 0f)
+        w.addEnemy(World.GHOUL, 100f, 0f)
         w.hero.invuln = 1e9f
         w.hero.cooldown = 0f
-        val before = w.ex[0]
         w.update(0.001f)
         // Değme anına kadar tek tek ilerlet: geri savrulma o karede olur
         var guard = 0
         while (w.hero.hitPending && guard++ < 100) { val x = w.ex[0]; w.update(0.01f); if (!w.hero.hitPending) assertTrue(w.ex[0] > x + World.KNOCKBACK - 5f) }
         assertEquals(0, w.kills)
-        assertEquals(4f, w.ehp[0], 0.001f)
-        assertTrue(before > 0f)
+        assertEquals(20f, w.ehp[0], 0.001f)
+        w.hero.cooldown = 0f
+        swing(w)
+        assertEquals(0, w.kills)
         w.hero.cooldown = 0f
         swing(w)
         assertEquals(1, w.kills)
+    }
+
+    @Test fun dortYon() {
+        assertEquals(0, World.dir4(1f, 0.5f))
+        assertEquals(1, World.dir4(0.3f, 1f))
+        assertEquals(2, World.dir4(-1f, -0.9f))
+        assertEquals(3, World.dir4(0f, -1f))
     }
 
     @Test fun degenCanavarHasarVerirVeKahramanOlur() {
