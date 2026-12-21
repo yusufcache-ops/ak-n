@@ -114,6 +114,19 @@ class GameView(ctx: Context) : View(ctx) {
     private lateinit var skillIcons: Array<Bitmap>
     /** Yıldırımın çarptığı yerde patlayan kıvılcım (PixelLab, kare şeridi). */
     private lateinit var fxShock: Bitmap
+    /** Aura: dikenli halka ve kızıl sis (PixelLab, kuşbakışı); oyunda yavaşça, ters yönlere döndürülür. */
+    private lateinit var fxAuraRing: Bitmap
+    private lateinit var fxAuraMist: Bitmap
+    // Auranın can zerreleri (yalnız görsel): yaratıktan kahramana doğru süzülür. Dünya konumunda tutulur.
+    private val moteX = FloatArray(MAX_MOTES)
+    private val moteY = FloatArray(MAX_MOTES)
+    /** Zerrenin yaşı 0..1; 1 ve üstü = boş. */
+    private val moteT = FloatArray(MAX_MOTES) { 1f }
+    private val moteSpeed = FloatArray(MAX_MOTES)
+    private val moteBend = FloatArray(MAX_MOTES)
+    private val moteRng = java.util.Random(7)
+    /** Son karenin süresi (oyun akarken), efektlerin akıcı ilerlemesi için. */
+    private var frameDt = 0f
     private lateinit var potion: Bitmap
     private lateinit var crow: Bitmap
     private lateinit var deer: Bitmap
@@ -161,7 +174,8 @@ class GameView(ctx: Context) : View(ctx) {
         coin = raw(R.drawable.px_coin)
         coinSmall = raw(R.drawable.px_coin_small)
         hud = raw(R.drawable.px_hud)
-        skillIcons = arrayOf(raw(R.drawable.skill_0))
+        skillIcons = arrayOf(raw(R.drawable.skill_0), raw(R.drawable.skill_1))
+        fxAuraRing = raw(R.drawable.fx_aura_ring); fxAuraMist = raw(R.drawable.fx_aura_mist)
         fxShock = raw(R.drawable.fx_shock)
         potion = raw(R.drawable.px_potion)
         crow = raw(R.drawable.px_crow)
@@ -356,7 +370,9 @@ class GameView(ctx: Context) : View(ctx) {
         val now = System.nanoTime()
         val dt = if (lastNanos == 0L) 0f else (now - lastNanos) / 1e9f
         lastNanos = now
+        frameDt = 0f
         if (screen == Screen.GAME) {
+            frameDt = dt.coerceAtMost(World.MAX_DT)
             windTime += dt.coerceAtMost(World.MAX_DT)
             world.update(dt)
             if (world.over) { screen = Screen.OVER; releaseStick() }
@@ -378,6 +394,7 @@ class GameView(ctx: Context) : View(ctx) {
         drawGround(c)
         c.save()
         c.scale(ws, ws)
+        drawAura(c)
         drawFallen(c)
         drawSorted(c)
         drawEffects(c)
@@ -441,6 +458,99 @@ class GameView(ctx: Context) : View(ctx) {
             val wx = Terrain.decalX(ix, iy); val wy = Terrain.decalY(ix, iy)
             drawWind(c, decals[kind]!!, if (kind == Terrain.MUSHROOM) 1 else WIND_FRAMES, Math.round((wx - left) * ws), Math.round((wy - top) * ws), wx, wy)
         }
+    }
+
+    /**
+     * Aura (herkesin altında, zemine yatık): içte nabız gibi atan kızıl sis, dışta dikenli halka; ikisi yavaşça ve
+     * ters yönlere döner. Dönme ve nabız her karede sürekli hesaplanır: hareket akıcıdır, kare atlamaz.
+     */
+    private fun drawAura(c: Canvas) {
+        val w = world
+        val h = w.hero
+        val r = w.auraRadius()
+        if (r <= 0f || h.dead) return
+        val x = h.x - left; val y = h.y - top
+        pixel.colorFilter = null
+        c.save()
+        c.translate(x, y)
+        c.scale(1f, AURA_SQUASH)
+        // Sis: halkanın içini doldurur, nefes alır gibi büyüyüp küçülür
+        val breath = sin(windTime * 2.2f)
+        val mr = r * (0.96f + 0.04f * breath)
+        c.save()
+        c.rotate(-windTime * 14f)
+        pixel.alpha = 150 + (45f * breath).toInt()
+        dst.set(-mr, -mr, mr, mr)
+        c.drawBitmap(fxAuraMist, null, dst, pixel)
+        c.restore()
+        // Dikenli halka
+        c.rotate(windTime * 22f)
+        pixel.alpha = 185 + (25f * breath).toInt()
+        val rr = r * 1.06f
+        dst.set(-rr, -rr, rr, rr)
+        c.drawBitmap(fxAuraRing, null, dst, pixel)
+        c.restore()
+        pixel.alpha = 255
+    }
+
+    /**
+     * Auranın can zerreleri: halenin içindeki her yaratıktan ara ara bir zerre kopar, kavis çizerek kahramana süzülür
+     * (başta yavaş, sonda hızlı) ve gövdesinde söner. Arkasında kısa bir iz bırakır.
+     */
+    private fun drawMotes(c: Canvas) {
+        val w = world
+        val h = w.hero
+        val r = w.auraRadius()
+        val tx = h.x; val ty = h.y - World.BODY_HEIGHT
+        if (r > 0f && !h.dead && frameDt > 0f) {
+            for (i in 0 until w.enemyCount) {
+                if (w.edying[i] > 0f) continue
+                val dx = w.ex[i] - h.x; val dy = w.ey[i] - h.y
+                val reach = r + World.TYPES[w.etype[i]].radius
+                if (dx * dx + dy * dy > reach * reach) continue
+                if (moteRng.nextFloat() > MOTE_RATE * frameDt) continue
+                for (m in 0 until MAX_MOTES) {
+                    if (moteT[m] < 1f) continue
+                    moteX[m] = w.ex[i] + (moteRng.nextFloat() - 0.5f) * 24f
+                    moteY[m] = w.ey[i] - World.BODY_HEIGHT + (moteRng.nextFloat() - 0.5f) * 30f
+                    moteT[m] = 0f
+                    moteSpeed[m] = 1.5f + moteRng.nextFloat() * 0.8f
+                    moteBend[m] = (moteRng.nextFloat() - 0.5f) * 90f
+                    break
+                }
+            }
+        }
+        for (m in 0 until MAX_MOTES) {
+            if (moteT[m] >= 1f) continue
+            moteT[m] += moteSpeed[m] * frameDt
+            val t = moteT[m].coerceAtMost(1f)
+            // İz: zerrenin biraz gerisindeki iki nokta, giderek küçük ve soluk
+            for (s in 4 downTo 0) {
+                val u = (t - s * 0.045f).coerceAtLeast(0f)
+                val e = u * u * (3f - 2f * u)               // yumuşak hızlanma ve yavaşlama
+                val sx = moteX[m] + (tx - moteX[m]) * e
+                val sy = moteY[m] + (ty - moteY[m]) * e
+                // Kavis: yolun ortasında yana açılır
+                val bend = sin(e * 3.1416f) * moteBend[m]
+                val len = hypot(tx - moteX[m], ty - moteY[m]).coerceAtLeast(1f)
+                val px = (sx - (ty - moteY[m]) / len * bend - left) * ws
+                val py = (sy + (tx - moteX[m]) / len * bend - top) * ws
+                val fade = if (t < 0.15f) t / 0.15f else if (t > 0.85f) (1f - t) / 0.15f else 1f
+                val size = (if (s <= 1) 2f else 1f) * k
+                val qx = Math.round(px / k) * k.toFloat(); val qy = Math.round(py / k) * k.toFloat()
+                c.save(); c.scale(1f / ws, 1f / ws)
+                if (s == 0) {
+                    // Başın çevresinde soluk bir parıltı
+                    flat.color = MOTE_TRAIL; flat.alpha = (fade * 90f).toInt()
+                    c.drawRect(qx - 2f * k, qy - 2f * k, qx + 2f * k, qy + 2f * k, flat)
+                }
+                flat.color = if (s == 0) MOTE_CORE else MOTE_TRAIL
+                flat.alpha = (fade * (if (s == 0) 255 else 220 - s * 40)).toInt().coerceIn(0, 255)
+                c.drawRect(qx - size / 2f, qy - size / 2f, qx + size / 2f, qy + size / 2f, flat)
+                c.restore()
+            }
+        }
+        flat.alpha = 255
     }
 
     /**
@@ -812,6 +922,7 @@ class GameView(ctx: Context) : View(ctx) {
         val l = left; val tp = top
         pixel.colorFilter = null
         pixel.alpha = 255
+        drawMotes(c)
         // Seken yıldırım: gökten ilk düşmana, oradan düşmandan düşmana kırık çizgiler; her çarptığı yerde kıvılcım patlar
         for (z in 0 until World.MAX_ZAPS) {
             val age = w.zapAge[z]
@@ -1289,11 +1400,18 @@ class GameView(ctx: Context) : View(ctx) {
         const val CARD_H = 470f
         const val CARD_GAP = 48f
         /** Saldırı yeteneklerinin adı, nihai hâlinin adı ve kartta yazanlar; World'deki yetenek sırasıyla. */
-        val POWER_NAME = arrayOf("Seken Yıldırım")
-        val POWER_FINAL = arrayOf("Gök Gazabı")
-        val POWER_TEXT = arrayOf("Kılıçtan çıkar, düşmanlar arasında seker")
-        val POWER_UP_TEXT = arrayOf("Daha çok sekme, daha sert, daha sık")
-        val POWER_FINAL_TEXT = arrayOf("Her vuruş yüklü, on sekme")
+        val POWER_NAME = arrayOf("Seken Yıldırım", "Aura")
+        val POWER_FINAL = arrayOf("Gök Gazabı", "Kan Halesi")
+        val POWER_TEXT = arrayOf("Gökten iner, düşmanlar arasında seker", "Çevrendekilere hasar verir, can çeker")
+        val POWER_UP_TEXT = arrayOf("Daha çok sekme, daha uzağa, daha sert", "Daha geniş, daha sert, daha çok can")
+        val POWER_FINAL_TEXT = arrayOf("On sekme", "En geniş, en güçlü hâli")
+        /** Auranın dikeydeki basıklığı (kuşbakışı zemine yatık görünsün). */
+        const val AURA_SQUASH = 0.78f
+        const val MAX_MOTES = 96
+        /** Halenin içindeki bir yaratıktan saniyede kopan zerre sayısı. */
+        const val MOTE_RATE = 7f
+        const val MOTE_CORE = 0xFFFF7A66.toInt()
+        const val MOTE_TRAIL = 0xFFD21E28.toInt()
         const val SHOCK_FRAMES = 4
         /** Yıldırım çizgisinin en çok kırık sayısı ve kırıkların yana sapması (sanat pikseli). */
         const val ARC_MAX = 64

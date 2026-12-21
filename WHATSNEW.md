@@ -1,5 +1,4 @@
-Yetenekler baştan: Seken Yıldırım.
+İkinci yetenek: Aura. Yıldırım sürekli açık.
 
-- Eski altı saldırı yeteneği kaldırıldı; yetenekler tek tek, baştan yapılıyor
-- İlk yetenek Seken Yıldırım: kılıç birkaç saniyede bir yüklenir; değdiği düşmana gökten yıldırım iner ve düşmandan düşmana seker
-- Kademe atladıkça sekme sayısı, mesafesi, hasarı ve sıklığı artar
+- Aura: kahramanın çevresinde dönen kan kırmızısı dikenli halka; içindeki yaratıklara hasar verir, verdiği hasarın bir payı cana döner. Kademe atladıkça genişler ve güçlenir
+- Seken Yıldırım artık sürekli açık: kılıcın her vuruşunda gökten yıldırım iner ve düşmandan düşmana seker

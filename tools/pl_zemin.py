@@ -65,6 +65,14 @@ for f in sorted(os.listdir(os.path.join(SRC, 'esya'))):
     im = Image.open(os.path.join(SRC, 'esya', f)).convert('RGBA')
     im = im.crop(im.getbbox())
     # Oyun alanında kahramana göre fazla büyük duranlar yarıya indirilir (sikkenin büyüğü arayüz simgesi olarak kalır)
+    if f == 'fx_aura_mist.png':
+        # Halenin sisi: ortadaki koyu dolgu neredeyse saydam olur (zemini karartmasın), kızıl kenar belirgin kalır
+        q = im.load()
+        for y in range(im.height):
+            for x in range(im.width):
+                r, g, b, al = q[x, y]
+                if al:
+                    q[x, y] = (r, g, b, 95 if r < 90 else (170 if r < 170 else 235))
     if f == 'px_spark.png':
         im = im.resize((im.width // 2, im.height // 2), Image.NEAREST)
     if f == 'px_coin.png':
