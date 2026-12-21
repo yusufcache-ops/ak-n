@@ -1,0 +1,64 @@
+# Her push'ta imzalı APK derlenir ve "build-<numara>" etiketiyle GitHub sürümü olarak yayınlanır.
+# Uygulama bu sürümleri kendisi denetler ve "Yenilikler" penceresiyle günceller.
+# Gerekli secret'lar: AKIN_KEYSTORE_B64 (keystore dosyasının base64 hali), AKIN_KEYSTORE_PASSWORD, AKIN_KEY_ALIAS, AKIN_KEY_PASSWORD
+name: Akın APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      AKIN_BUILD: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: İmza anahtarı
+        env:
+          KS: ${{ secrets.AKIN_KEYSTORE_B64 }}
+          PW: ${{ secrets.AKIN_KEYSTORE_PASSWORD }}
+        run: |
+          # Anahtar yoksa yalnızca derlenir, sürüm yayınlanmaz: debug imzalı bir sürüm sonraki güncellemelerin kurulmasını engellerdi
+          if [ -z "$KS" ]; then echo "::warning::AKIN_KEYSTORE_B64 secret'ı yok: derlenecek ama sürüm yayınlanmayacak."; exit 0; fi
+          # Telefondan kopyalanınca araya giren boşluk ve satır sonlarını temizle
+          printf '%s' "$KS" | tr -d ' \n\r\t' | base64 -d > "$RUNNER_TEMP/imza.jks" \
+            || { echo "::error::AKIN_KEYSTORE_B64 bozuk: metnin tamamı kopyalanmamış olabilir."; exit 1; }
+          keytool -list -keystore "$RUNNER_TEMP/imza.jks" -storepass "$PW" > /dev/null \
+            || { echo "::error::Anahtar açılamadı: AKIN_KEYSTORE_PASSWORD yanlış ya da AKIN_KEYSTORE_B64 eksik."; exit 1; }
+          echo "AKIN_KEYSTORE_PATH=$RUNNER_TEMP/imza.jks" >> "$GITHUB_ENV"
+
+      - name: Test ve derleme
+        env:
+          AKIN_KEYSTORE_PASSWORD: ${{ secrets.AKIN_KEYSTORE_PASSWORD }}
+          AKIN_KEY_ALIAS: ${{ secrets.AKIN_KEY_ALIAS }}
+          AKIN_KEY_PASSWORD: ${{ secrets.AKIN_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon testReleaseUnitTest assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "akin-${AKIN_BUILD}.apk"
+
+      - name: Yenilikler (WHATSNEW.md, yoksa son commit mesajı)
+        if: env.AKIN_KEYSTORE_PATH != ''
+        run: |
+          if [ -s WHATSNEW.md ]; then cp WHATSNEW.md notes.md; else git log -1 --pretty=%B > notes.md; fi
+
+      - name: Sürümü yayınla
+        if: env.AKIN_KEYSTORE_PATH != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Akın 0.1.${{ github.run_number }}
+          body_path: notes.md
+          files: akin-${{ github.run_number }}.apk
+          make_latest: true
