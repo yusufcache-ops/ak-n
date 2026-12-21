@@ -2,8 +2,12 @@ package com.lexi.akin
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.MotionEvent
@@ -15,21 +19,23 @@ import com.lexi.akin.game.World
 import com.lexi.akin.update.UpdateState
 import com.lexi.akin.update.Updater
 import kotlin.math.floor
-import kotlin.math.sin
 
 /**
  * Oyun ekranı: her karede dünyayı ilerletir ve çizer (donanım hızlandırmalı Canvas).
- * Görseller şimdilik basit şekiller; Claude Design varlıkları gelince çizim kısmı değişecek.
+ * Görseller Claude Design tasarımından gelir (tasarim/svg -> res/drawable-nodpi);
+ * arayüz ölçüleri tasarımdaki 2340x1080 ekranlarla aynıdır (1 dünya birimi = tasarımda 1 px).
  */
 @SuppressLint("ViewConstructor")
 class GameView(ctx: Context) : View(ctx) {
     private val world = World()
-    private val stick = Joystick()
+    private val stick = Joystick(radius = STICK_TRAVEL)
     private val prefs = ctx.getSharedPreferences("akin", Context.MODE_PRIVATE)
+
+    private enum class Screen { GAME, PAUSE, SETTINGS }
 
     private var running = false
     private var lastNanos = 0L
-    private var menuOpen = false
+    private var screen = Screen.GAME
     private var showFps = prefs.getBoolean("fps", true)
 
     /** Bir dünya birimi kaç piksel (ekran yüksekliği = World.VIEW_H birim). */
@@ -43,15 +49,37 @@ class GameView(ctx: Context) : View(ctx) {
     private var fpsTime = 0f
     private var fps = 0
 
+    // ---------------------------------------------------------------- varlıklar
+
+    private fun bmp(id: Int): Bitmap =
+        BitmapFactory.decodeResource(resources, id, BitmapFactory.Options().apply { inScaled = false })
+
+    private val grass = arrayOf(bmp(R.drawable.tile_grass_a), bmp(R.drawable.tile_grass_b))
+    private val heroIdle = bmp(R.drawable.hero_knight_idle)
+    private val heroWalk = arrayOf(bmp(R.drawable.hero_knight_walk_1), bmp(R.drawable.hero_knight_walk_2))
+    private val tree = bmp(R.drawable.prop_tree)
+    private val rock = bmp(R.drawable.prop_rock)
+    private val bush = bmp(R.drawable.prop_bush)
+
+    private val cinzel: Typeface = resources.getFont(R.font.cinzel)
+    private val barlow: Typeface = resources.getFont(R.font.barlow_semibold)
+    private val barlowMedium: Typeface = resources.getFont(R.font.barlow_medium)
+
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val sprite = Paint(Paint.FILTER_BITMAP_FLAG)
     private val rect = RectF()
+    private val dst = RectF()
+    private val tileDst = Rect()
+    private val knobClip = Path()
 
-    private val menuBtn = RectF()
-    private val rowResume = RectF()
+    private val pauseBtn = RectF()
+    private val btnResume = RectF()
+    private val btnSettings = RectF()
+    private val btnClose = RectF()
     private val rowFps = RectF()
-    private val rowUpdate = RectF()
+    private val btnUpdate = RectF()
 
     fun resume() {
         running = true
@@ -62,11 +90,17 @@ class GameView(ctx: Context) : View(ctx) {
     fun pause() {
         running = false
         releaseStick()
+        // Uygulamadan çıkılınca oyun duraklar
+        if (screen == Screen.GAME) screen = Screen.PAUSE
     }
 
-    /** Geri tuşu: ayarlar penceresini açar ya da kapatır. */
+    /** Geri tuşu: ayarlar -> duraklatma -> oyun; oyundayken duraklatır. */
     fun onBack(): Boolean {
-        menuOpen = !menuOpen
+        screen = when (screen) {
+            Screen.GAME -> Screen.PAUSE
+            Screen.PAUSE -> Screen.GAME
+            Screen.SETTINGS -> Screen.PAUSE
+        }
         releaseStick()
         return true
     }
@@ -100,8 +134,8 @@ class GameView(ctx: Context) : View(ctx) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val x = e.getX(i) / scale
                 val y = e.getY(i) / scale
-                if (menuOpen) { menuTap(x, y); return true }
-                if (menuBtn.contains(x, y)) { menuOpen = true; releaseStick(); return true }
+                if (screen != Screen.GAME) { menuTap(x, y); return true }
+                if (pauseBtn.contains(x, y)) { screen = Screen.PAUSE; releaseStick(); return true }
                 // Ekranın sol yarısı: joystick
                 if (stickPointer == -1 && x < viewW * 0.5f) {
                     stickPointer = e.getPointerId(i)
@@ -123,13 +157,20 @@ class GameView(ctx: Context) : View(ctx) {
     }
 
     private fun menuTap(x: Float, y: Float) {
+        if (screen == Screen.PAUSE) {
+            when {
+                btnResume.contains(x, y) -> screen = Screen.GAME
+                btnSettings.contains(x, y) -> screen = Screen.SETTINGS
+            }
+            return
+        }
         when {
-            rowResume.contains(x, y) -> menuOpen = false
+            btnClose.contains(x, y) -> screen = Screen.PAUSE
             rowFps.contains(x, y) -> {
                 showFps = !showFps
                 prefs.edit().putBoolean("fps", showFps).apply()
             }
-            rowUpdate.contains(x, y) -> when (Updater.state) {
+            btnUpdate.contains(x, y) -> when (Updater.state) {
                 is UpdateState.Available -> Updater.install(context)
                 is UpdateState.Downloading, is UpdateState.Installing, is UpdateState.Checking -> {}
                 else -> Updater.check(force = true)
@@ -143,197 +184,293 @@ class GameView(ctx: Context) : View(ctx) {
         val now = System.nanoTime()
         val dt = if (lastNanos == 0L) 0f else (now - lastNanos) / 1e9f
         lastNanos = now
-        if (!menuOpen) world.update(dt)
+        if (screen == Screen.GAME) world.update(dt)
 
         fpsFrames++; fpsTime += dt
         if (fpsTime >= 0.5f) { fps = Math.round(fpsFrames / fpsTime); fpsFrames = 0; fpsTime = 0f }
 
+        drawGround(c)
         c.save()
         c.scale(scale, scale)
-        drawTerrain(c)
+        drawProps(c, front = false)
         drawHero(c)
-        drawHud(c)
-        if (menuOpen) drawMenu(c)
+        drawProps(c, front = true)
+        // Pencere açıkken oyun arayüzü gizlenir (tasarımdaki gibi)
+        if (screen == Screen.GAME) drawHud(c)
+        when (screen) {
+            Screen.PAUSE -> drawPause(c)
+            Screen.SETTINGS -> drawSettings(c)
+            Screen.GAME -> {}
+        }
         c.restore()
 
         if (running) postInvalidateOnAnimation()
     }
 
-    /** Sonsuz çimen: görünen karolar konuma bağlı sabit tonlarla ve küçük süslerle çizilir. */
-    private fun drawTerrain(c: Canvas) {
-        val t = Terrain.TILE
-        val left = world.camX - viewW / 2f
-        val top = world.camY - World.VIEW_H / 2f
-        val ix0 = floor(left / t).toInt()
-        val iy0 = floor(top / t).toInt()
-        val ix1 = floor((left + viewW) / t).toInt()
-        val iy1 = floor((top + World.VIEW_H) / t).toInt()
+    private val left get() = world.camX - viewW / 2f
+    private val top get() = world.camY - World.VIEW_H / 2f
 
-        c.drawColor(GRASS[0])
+    /** Çimen karoları. Tam piksele oturtulur ki karolar arasında çizgi görünmesin. */
+    private fun drawGround(c: Canvas) {
+        val t = Terrain.TILE
+        val l = left; val tp = top
+        val ix0 = floor(l / t).toInt()
+        val iy0 = floor(tp / t).toInt()
+        val ix1 = floor((l + viewW) / t).toInt()
+        val iy1 = floor((tp + World.VIEW_H) / t).toInt()
         for (iy in iy0..iy1) for (ix in ix0..ix1) {
-            val x = ix * t - left
-            val y = iy * t - top
-            val shade = (Terrain.rand(ix, iy, 1) * GRASS.size).toInt().coerceAtMost(GRASS.size - 1)
-            if (shade != 0) {
-                fill.color = GRASS[shade]
-                c.drawRect(x, y, x + t + 1f, y + t + 1f, fill)
-            }
-            // Süs: ot öbeği ya da taş (karonun içinde sabit bir yerde)
-            val kind = Terrain.rand(ix, iy, 2)
-            if (kind < 0.45f) {
-                val px = x + 30f + Terrain.rand(ix, iy, 3) * (t - 60f)
-                val py = y + 30f + Terrain.rand(ix, iy, 4) * (t - 60f)
-                if (kind < 0.33f) {
-                    line.color = TUFT; line.strokeWidth = 5f
-                    c.drawLine(px - 10f, py, px - 15f, py - 18f, line)
-                    c.drawLine(px, py, px, py - 24f, line)
-                    c.drawLine(px + 10f, py, px + 15f, py - 18f, line)
-                } else {
-                    fill.color = STONE_DARK
-                    c.drawOval(px - 20f, py - 10f, px + 20f, py + 14f, fill)
-                    fill.color = STONE
-                    c.drawOval(px - 18f, py - 13f, px + 18f, py + 9f, fill)
-                }
+            tileDst.set(
+                Math.round((ix * t - l) * scale), Math.round((iy * t - tp) * scale),
+                Math.round(((ix + 1) * t - l) * scale), Math.round(((iy + 1) * t - tp) * scale),
+            )
+            c.drawBitmap(grass[Terrain.grass(ix, iy)], null, tileDst, sprite)
+        }
+    }
+
+    /**
+     * Ağaç, kaya, çalı. Derinlik için iki geçiş: kahramanın arkasındakiler önce ([front] = false),
+     * önündekiler kahramandan sonra çizilir.
+     */
+    private fun drawProps(c: Canvas, front: Boolean) {
+        val t = Terrain.TILE
+        val l = left; val tp = top
+        // Taşan görseller için bir karo pay
+        val ix0 = floor(l / t).toInt() - 1
+        val iy0 = floor(tp / t).toInt() - 1
+        val ix1 = floor((l + viewW) / t).toInt() + 1
+        val iy1 = floor((tp + World.VIEW_H) / t).toInt() + 1
+        val heroY = world.hero.y
+        for (iy in iy0..iy1) for (ix in ix0..ix1) {
+            val kind = Terrain.prop(ix, iy)
+            if (kind == Terrain.NONE) continue
+            val py = Terrain.propY(ix, iy)
+            if ((py > heroY) != front) continue
+            val x = Terrain.propX(ix, iy) - l
+            val y = py - tp
+            // Konum süsün tabanının ortasıdır
+            when (kind) {
+                Terrain.TREE -> { dst.set(x - 96f, y - 140f, x + 96f, y + 52f); c.drawBitmap(tree, null, dst, sprite) }
+                Terrain.ROCK -> { dst.set(x - 50f, y - 56f, x + 50f, y + 24f); c.drawBitmap(rock, null, dst, sprite) }
+                else -> { dst.set(x - 48f, y - 70f, x + 48f, y + 26f); c.drawBitmap(bush, null, dst, sprite) }
             }
         }
     }
 
     private fun drawHero(c: Canvas) {
         val h = world.hero
-        val x = h.x - (world.camX - viewW / 2f)
-        val y = h.y - (world.camY - World.VIEW_H / 2f)
-        val r = World.HERO_RADIUS
-        // Yürürken hafif zıplama
-        val bob = if (h.moving) sin(h.walkTime * 14f) * 4f else 0f
-
-        fill.color = SHADOW
-        c.drawOval(x - r, y + r * 0.55f, x + r, y + r * 1.15f, fill)
-
-        // Kılıç: baktığı yöne doğru
-        val sx = x + h.faceX * r * 0.7f
-        val sy = y + bob + h.faceY * r * 0.7f
-        line.color = BLADE; line.strokeWidth = 9f
-        c.drawLine(sx, sy, sx + h.faceX * r * 1.5f, sy + h.faceY * r * 1.5f, line)
-        line.color = GOLD; line.strokeWidth = 11f
-        c.drawLine(sx - h.faceY * 12f, sy + h.faceX * 12f, sx + h.faceY * 12f, sy - h.faceX * 12f, line)
-
-        // Gövde (zırh) ve miğfer
-        fill.color = ARMOR_DARK
-        c.drawCircle(x, y + bob, r, fill)
-        fill.color = ARMOR
-        c.drawCircle(x, y + bob - 2f, r - 5f, fill)
-        fill.color = HELMET
-        c.drawCircle(x + h.faceX * 6f, y + bob + h.faceY * 6f - 2f, r * 0.5f, fill)
+        val x = h.x - left
+        val y = h.y - top
+        val frame = if (h.moving) heroWalk[(h.walkTime / WALK_FRAME).toInt() % 2] else heroIdle
+        // Konum ayakların ortasıdır (96'lık karede yaklaşık y = 80)
+        dst.set(x - 48f, y - 80f, x + 48f, y + 16f)
+        if (h.faceX < -0.01f) {
+            // Sola yürürken görsel aynalanır
+            c.save()
+            c.scale(-1f, 1f, x, y)
+            c.drawBitmap(frame, null, dst, sprite)
+            c.restore()
+        } else c.drawBitmap(frame, null, dst, sprite)
     }
 
     private fun drawHud(c: Canvas) {
-        val padL = insetL / scale + 36f
-        val padR = insetR / scale + 36f
+        val padL = insetL / scale + 64f
+        val padR = insetR / scale + 64f
 
-        // Ayarlar düğmesi (sağ üst)
-        val s = 84f
-        menuBtn.set(viewW - padR - s, 30f, viewW - padR, 30f + s)
-        fill.color = PANEL_SOFT
-        c.drawRoundRect(menuBtn, 22f, 22f, fill)
+        // Duraklat düğmesi (sağ üst)
+        pauseBtn.set(viewW - padR - 112f, 48f, viewW - padR, 160f)
+        fill.color = GLASS
+        c.drawRoundRect(pauseBtn, 28f, 28f, fill)
+        line.color = GOLD; line.strokeWidth = 3f
+        c.drawRoundRect(pauseBtn, 28f, 28f, line)
         fill.color = CREAM
-        val bx = menuBtn.centerX(); val by = menuBtn.centerY()
-        c.drawRoundRect(bx - 13f, by - 16f, bx - 4f, by + 16f, 3f, 3f, fill)
-        c.drawRoundRect(bx + 4f, by - 16f, bx + 13f, by + 16f, 3f, 3f, fill)
+        val bx = pauseBtn.centerX(); val by = pauseBtn.centerY()
+        c.drawRoundRect(bx - 21f, by - 22f, bx - 7f, by + 22f, 4f, 4f, fill)
+        c.drawRoundRect(bx + 7f, by - 22f, bx + 21f, by + 22f, 4f, 4f, fill)
 
         if (showFps) {
-            text.color = CREAM; text.textSize = 34f; text.textAlign = Paint.Align.LEFT
-            c.drawText("$fps FPS", padL, 68f, text)
+            font(barlow, 26f, CREAM, Paint.Align.LEFT)
+            shadowText(c, "$fps FPS", padL, 84f, 2f)
         }
 
-        // Güncelleme varsa düğmenin yanında küçük not
         if (Updater.state is UpdateState.Available) {
-            text.color = GOLD; text.textSize = 32f; text.textAlign = Paint.Align.RIGHT
-            c.drawText("Güncelleme var", menuBtn.left - 24f, menuBtn.centerY() + 11f, text)
+            font(barlow, 30f, GOLD, Paint.Align.RIGHT)
+            shadowText(c, "Güncelleme var", pauseBtn.left - 32f, pauseBtn.centerY() + 10f, 2f)
         }
 
-        // Joystick: dokunulmuyorken sol altta soluk, dokununca parmağın altında
-        val r = stick.radius
-        val ox = if (stick.active) stick.originX else padL + r + 40f
-        val oy = if (stick.active) stick.originY else World.VIEW_H - r - 70f
-        val kx = if (stick.active) ox + stick.x * r else ox
-        val ky = if (stick.active) oy + stick.y * r else oy
-        fill.color = if (stick.active) STICK_BASE_ON else STICK_BASE
-        c.drawCircle(ox, oy, r, fill)
+        // Joystick: dokunulmuyorken sol altta, dokununca parmağın altında
+        val ox = if (stick.active) stick.originX else padL + 32f + STICK_BASE
+        val oy = if (stick.active) stick.originY else World.VIEW_H - 88f - STICK_BASE
+        val kx = ox + stick.x * STICK_TRAVEL
+        val ky = oy + stick.y * STICK_TRAVEL
+        fill.color = STICK_FILL
+        c.drawCircle(ox, oy, STICK_BASE, fill)
         line.color = STICK_RING; line.strokeWidth = 4f
-        c.drawCircle(ox, oy, r, line)
-        fill.color = if (stick.active) STICK_KNOB_ON else STICK_KNOB
-        c.drawCircle(kx, ky, r * 0.42f, fill)
+        c.drawCircle(ox, oy, STICK_BASE - 2f, line)
+        fill.color = SHADOW
+        c.drawCircle(kx, ky + 8f, STICK_KNOB, fill)
+        fill.color = INK
+        c.drawCircle(kx, ky, STICK_KNOB, fill)
+        // Üstten ışık: açık tonlu dairenin üstüne, aynı dairenin içinde kalan biraz aşağı kaymış asıl renk
+        knobClip.rewind()
+        knobClip.addCircle(kx, ky, STICK_KNOB - 4f, Path.Direction.CW)
+        c.save()
+        c.clipPath(knobClip)
+        c.drawColor(GOLD_LIGHT)
+        fill.color = GOLD
+        c.drawCircle(kx, ky + 8f, STICK_KNOB - 4f, fill)
+        c.restore()
     }
 
-    private fun drawMenu(c: Canvas) {
+    // ---------------------------------------------------------------- pencereler
+
+    private fun panel(c: Canvas, w: Float, h: Float): RectF {
         fill.color = DIM
         c.drawRect(0f, 0f, viewW, World.VIEW_H, fill)
-
-        val w = 860f; val h = 700f
         val l = (viewW - w) / 2f; val t = (World.VIEW_H - h) / 2f
+        fill.color = PANEL_SHADOW
+        c.drawRoundRect(l, t + 24f, l + w, t + h + 24f, 32f, 32f, fill)
         rect.set(l, t, l + w, t + h)
         fill.color = PANEL
-        c.drawRoundRect(rect, 40f, 40f, fill)
-        line.color = PANEL_EDGE; line.strokeWidth = 3f
-        c.drawRoundRect(rect, 40f, 40f, line)
-
-        text.textAlign = Paint.Align.CENTER
-        text.color = GOLD; text.textSize = 70f
-        c.drawText("Akın", viewW / 2f, t + 110f, text)
-        text.color = MUTED; text.textSize = 32f
-        c.drawText("Sürüm ${BuildConfig.VERSION_NAME}", viewW / 2f, t + 160f, text)
-
-        val rl = l + 60f; val rr = l + w - 60f
-        rowResume.set(rl, t + 210f, rr, t + 330f)
-        rowFps.set(rl, t + 360f, rr, t + 480f)
-        rowUpdate.set(rl, t + 510f, rr, t + 630f)
-
-        row(c, rowResume, "Devam et", primary = true)
-        row(c, rowFps, "FPS göstergesi: " + if (showFps) "Açık" else "Kapalı")
-        val st = Updater.state
-        row(c, rowUpdate, when (st) {
-            is UpdateState.Idle -> "Güncellemeyi denetle"
-            is UpdateState.Checking -> "Denetleniyor…"
-            is UpdateState.UpToDate -> "Güncel"
-            is UpdateState.Failed -> "Denetlenemedi, tekrar dene"
-            is UpdateState.Available -> "Güncelle: ${st.info.name}"
-            is UpdateState.Downloading -> "İndiriliyor %${st.percent}"
-            is UpdateState.Installing -> "Kuruluyor…"
-        }, primary = st is UpdateState.Available)
+        c.drawRoundRect(rect, 32f, 32f, fill)
+        line.color = GOLD; line.strokeWidth = 3f
+        c.drawRoundRect(rect, 32f, 32f, line)
+        return rect
     }
 
-    private fun row(c: Canvas, r: RectF, label: String, primary: Boolean = false) {
-        fill.color = if (primary) GOLD else ROW
-        c.drawRoundRect(r, 28f, 28f, fill)
-        text.textAlign = Paint.Align.CENTER
-        text.color = if (primary) INK else CREAM
-        text.textSize = 42f
-        c.drawText(label, r.centerX(), r.centerY() + 15f, text)
+    private fun title(c: Canvas, label: String, cx: Float, baseline: Float) {
+        font(cinzel, 64f, CREAM, Paint.Align.CENTER, weight = 700, spacing = 0.08f)
+        c.drawText(label, cx, baseline, text)
+    }
+
+    /** Tasarımdaki düğme: altın çerçeveli; [primary] ise altın dolgulu ve altı gölgeli. */
+    private fun button(c: Canvas, r: RectF, label: String, primary: Boolean = false, size: Float = 38f) {
+        if (primary) {
+            fill.color = GOLD_DARK
+            c.drawRoundRect(r.left, r.top + 8f, r.right, r.bottom + 8f, 24f, 24f, fill)
+            fill.color = GOLD
+            c.drawRoundRect(r, 24f, 24f, fill)
+        } else {
+            fill.color = PANEL
+            c.drawRoundRect(r, 24f, 24f, fill)
+            line.color = GOLD; line.strokeWidth = 3f
+            c.drawRoundRect(r, 24f, 24f, line)
+        }
+        font(cinzel, size, if (primary) BG else CREAM, Paint.Align.CENTER, weight = 600, spacing = 0.12f)
+        c.drawText(label, r.centerX(), r.centerY() + size * 0.34f, text)
+    }
+
+    private fun drawPause(c: Canvas) {
+        val p = panel(c, 760f, 502f)
+        val l = p.left; val t = p.top
+        title(c, "DURAKLATILDI", p.centerX(), t + 64f + 56f)
+        btnResume.set(l + 64f, t + 174f, l + 696f, t + 294f)
+        btnSettings.set(l + 64f, t + 318f, l + 696f, t + 438f)
+        button(c, btnResume, "DEVAM ET", primary = true)
+        button(c, btnSettings, "AYARLAR")
+    }
+
+    private fun drawSettings(c: Canvas) {
+        val p = panel(c, 1240f, 516f)
+        val l = p.left + 72f; val r = p.right - 72f; val t = p.top
+        title(c, "AYARLAR", p.centerX(), t + 56f + 78f)
+
+        // Kapat
+        btnClose.set(r - 112f, t + 56f, r, t + 168f)
+        fill.color = GLASS
+        c.drawRoundRect(btnClose, 28f, 28f, fill)
+        line.color = GOLD; line.strokeWidth = 3f
+        c.drawRoundRect(btnClose, 28f, 28f, line)
+        line.color = CREAM; line.strokeWidth = 5f
+        val cx = btnClose.centerX(); val cy = btnClose.centerY()
+        c.drawLine(cx - 14f, cy - 14f, cx + 14f, cy + 14f, line)
+        c.drawLine(cx + 14f, cy - 14f, cx - 14f, cy + 14f, line)
+
+        // FPS göstergesi
+        val y1 = t + 192f
+        rowFps.set(l, y1, r, y1 + 124f)
+        font(barlow, 36f, CREAM, Paint.Align.LEFT)
+        c.drawText("FPS göstergesi", l, y1 + 75f, text)
+        toggle(c, r - 136f, y1 + 26f, showFps)
+        fill.color = LINE
+        c.drawRect(l, y1 + 122f, r, y1 + 124f, fill)
+
+        // Güncelleme denetimi
+        val y2 = y1 + 136f
+        val st = Updater.state
+        font(barlow, 36f, CREAM, Paint.Align.LEFT)
+        c.drawText("Güncelleme denetimi", l, y2 + 58f, text)
+        font(barlowMedium, 26f, MUTED, Paint.Align.LEFT)
+        c.drawText(when (st) {
+            is UpdateState.Available -> "Sürüm ${BuildConfig.VERSION_NAME} · yeni sürüm ${st.info.name}"
+            is UpdateState.Downloading -> "Sürüm ${BuildConfig.VERSION_NAME} · indiriliyor %${st.percent}"
+            is UpdateState.UpToDate -> "Sürüm ${BuildConfig.VERSION_NAME} · güncel"
+            is UpdateState.Failed -> "Sürüm ${BuildConfig.VERSION_NAME} · denetlenemedi"
+            else -> "Sürüm ${BuildConfig.VERSION_NAME}"
+        }, l, y2 + 96f, text)
+        val label = when (st) {
+            is UpdateState.Available -> "GÜNCELLE"
+            is UpdateState.Checking -> "BEKLE"
+            is UpdateState.Downloading -> "İNİYOR"
+            is UpdateState.Installing -> "KURULUYOR"
+            else -> "DENETLE"
+        }
+        btnUpdate.set(r - 300f, y2 + 14f, r, y2 + 110f)
+        button(c, btnUpdate, label, primary = st is UpdateState.Available, size = 30f)
+    }
+
+    private fun toggle(c: Canvas, x: Float, y: Float, on: Boolean) {
+        rect.set(x, y, x + 136f, y + 72f)
+        fill.color = if (on) GOLD else INK
+        c.drawRoundRect(rect, 36f, 36f, fill)
+        line.color = if (on) GOLD else TOGGLE_EDGE; line.strokeWidth = 3f
+        c.drawRoundRect(rect, 36f, 36f, line)
+        fill.color = if (on) BG else MUTED
+        c.drawCircle(x + (if (on) 97f else 33f), y + 36f, 27f, fill)
+    }
+
+    private fun font(face: Typeface, size: Float, color: Int, align: Paint.Align, weight: Int = 0, spacing: Float = 0f) {
+        text.typeface = face
+        // Cinzel değişken yazı tipidir: kalınlık eksenle seçilir
+        text.fontVariationSettings = if (weight > 0) "'wght' $weight" else null
+        text.textSize = size
+        text.color = color
+        text.textAlign = align
+        text.letterSpacing = spacing
+    }
+
+    /** Oyun üstündeki yazılar: tasarımdaki gibi altında koyu gölge. */
+    private fun shadowText(c: Canvas, s: String, x: Float, y: Float, off: Float) {
+        val col = text.color
+        text.color = TEXT_SHADOW
+        c.drawText(s, x, y + off, text)
+        text.color = col
+        c.drawText(s, x, y, text)
     }
 
     private companion object {
-        val GRASS = intArrayOf(0xFF2F5233.toInt(), 0xFF335837.toInt(), 0xFF2B4D30.toInt(), 0xFF315535.toInt())
-        const val TUFT = 0xFF4C7A45.toInt()
-        const val STONE = 0xFF7D8478.toInt()
-        const val STONE_DARK = 0xFF545A52.toInt()
-        const val SHADOW = 0x55000000
-        const val ARMOR = 0xFF8FA3B8.toInt()
-        const val ARMOR_DARK = 0xFF4E5E70.toInt()
-        const val HELMET = 0xFFC9D3DE.toInt()
-        const val BLADE = 0xFFE8EDF2.toInt()
-        const val GOLD = 0xFFD9A441.toInt()
-        const val CREAM = 0xFFF2EAD8.toInt()
-        const val MUTED = 0xFF9DA89B.toInt()
-        const val INK = 0xFF16241A.toInt()
-        const val DIM = 0xB30A120C.toInt()
-        const val PANEL = 0xFF1B2B20.toInt()
-        const val PANEL_EDGE = 0x66D9A441
-        const val PANEL_SOFT = 0x99101A13.toInt()
-        const val ROW = 0xFF27392C.toInt()
-        const val STICK_BASE = 0x22FFFFFF
-        const val STICK_BASE_ON = 0x33FFFFFF
-        const val STICK_RING = 0x55FFFFFF
-        const val STICK_KNOB = 0x55F2EAD8
-        const val STICK_KNOB_ON = 0xCCF2EAD8.toInt()
+        // Tasarımdaki ölçüler (2340x1080 ekran)
+        const val STICK_BASE = 170f
+        const val STICK_KNOB = 70f
+        const val STICK_TRAVEL = 100f
+        const val WALK_FRAME = 0.16f
+
+        // Tasarımdaki renkler
+        const val BG = 0xFF12201A.toInt()
+        const val INK = 0xFF0B120E.toInt()
+        const val PANEL = 0xFF17281F.toInt()
+        const val LINE = 0xFF2A4034.toInt()
+        const val GOLD = 0xFFE2B04A.toInt()
+        const val GOLD_LIGHT = 0xFFEBC987.toInt()
+        const val GOLD_DARK = 0xFF9A6E1E.toInt()
+        const val CREAM = 0xFFEFE3C8.toInt()
+        const val MUTED = 0xFFA9B39E.toInt()
+        const val TOGGLE_EDGE = 0xFF5C665C.toInt()
+        const val GLASS = 0xB30B120E.toInt()
+        const val DIM = 0xBD0B120E.toInt()
+        const val PANEL_SHADOW = 0x4D000000
+        const val SHADOW = 0x4D000000
+        const val TEXT_SHADOW = 0xB30B120E.toInt()
+        const val STICK_FILL = 0x610B120E
+        const val STICK_RING = 0x61EFE3C8
     }
 }

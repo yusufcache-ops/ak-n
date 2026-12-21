@@ -98,6 +98,24 @@ class AkinTest {
         assertTrue(avg > 0.4 && avg < 0.6)
     }
 
+    @Test fun suslerSabitVeBaslangicBos() {
+        for (ix in -1..0) for (iy in -1..0) assertEquals(Terrain.NONE, Terrain.prop(ix, iy))
+        var count = 0
+        for (ix in -40..40) for (iy in -40..40) {
+            val k = Terrain.prop(ix, iy)
+            assertEquals(k, Terrain.prop(ix, iy))
+            if (k != Terrain.NONE) {
+                count++
+                // Süs kendi karosunun içinde kalır
+                assertTrue(Terrain.propX(ix, iy) in ix * Terrain.TILE..(ix + 1) * Terrain.TILE)
+                assertTrue(Terrain.propY(ix, iy) in iy * Terrain.TILE..(iy + 1) * Terrain.TILE)
+            }
+        }
+        // Yaklaşık her beş karoda bir süs: ne boş ne kalabalık
+        val ratio = count / (81f * 81f)
+        assertTrue(ratio > 0.15f && ratio < 0.25f)
+    }
+
     @Test fun guncellemeYalnizDahaYeniSurumuGorur() {
         val json = """{"tag_name":"build-7","name":"Akın 0.1.7","body":"Yenilik","assets":[{"name":"akin-7.apk","browser_download_url":"https://example.com/akin-7.apk","size":123}]}"""
         val info = Updater.parseRelease(json, 6)

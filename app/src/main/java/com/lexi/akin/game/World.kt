@@ -118,9 +118,18 @@ class Joystick(var radius: Float = 150f, private val deadZone: Float = 0.12f) {
     }
 }
 
-/** Arazi karoları için konuma bağlı, her seferinde aynı sonucu veren rastgelelik. */
+/**
+ * Sonsuz arazi: karolar ve üstündeki süsler (ağaç, kaya, çalı) konuma bağlı sabit rastgelelikle belirlenir,
+ * yani aynı yere her dönüşte aynı şeyler görülür ve hiçbir şey saklanmaz.
+ */
 object Terrain {
-    const val TILE = 180f
+    /** Bir zemin karosunun kenarı (dünya birimi). */
+    const val TILE = 256f
+
+    const val NONE = 0
+    const val TREE = 1
+    const val ROCK = 2
+    const val BUSH = 3
 
     /** Karo (ix, iy) ve tuz için 0..1 arası sabit değer. */
     fun rand(ix: Int, iy: Int, salt: Int): Float {
@@ -129,4 +138,23 @@ object Terrain {
         h = h xor (h ushr 16)
         return (h and 0xFFFFFF) / 16777216f
     }
+
+    /** Karodaki çimen çeşidi: 0 ya da 1. */
+    fun grass(ix: Int, iy: Int): Int = if (rand(ix, iy, 1) < 0.5f) 0 else 1
+
+    /** Karodaki süs. Başlangıç noktasının çevresi boş bırakılır. */
+    fun prop(ix: Int, iy: Int): Int {
+        if (ix in -1..0 && iy in -1..0) return NONE
+        val r = rand(ix, iy, 2)
+        return when {
+            r < 0.07f -> TREE
+            r < 0.14f -> ROCK
+            r < 0.20f -> BUSH
+            else -> NONE
+        }
+    }
+
+    /** Süsün dünyadaki yeri (tabanının ortası): karonun kenarlarından uzak, sabit bir nokta. */
+    fun propX(ix: Int, iy: Int): Float = ix * TILE + 56f + rand(ix, iy, 3) * (TILE - 112f)
+    fun propY(ix: Int, iy: Int): Float = iy * TILE + 56f + rand(ix, iy, 4) * (TILE - 112f)
 }

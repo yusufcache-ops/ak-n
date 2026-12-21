@@ -1,6 +1,6 @@
-İlk sürüm: oyunun iskeleti.
+Tasarım uygulandı.
 
-- Sonsuz çimen arazi ve joystick ile yürüyen kahraman
-- Yatay tam ekran, 120 Hz desteği, FPS göstergesi
-- Ayarlar penceresi (sağ üst ya da geri tuşu) ve uygulama içi güncelleme
-- Görseller geçici: tasarım gelince değişecek
+- Yeni görseller: şövalye (duruş ve yürüyüş), çimen zemin, ağaç, kaya, çalı
+- Tasarımdaki joystick, duraklat düğmesi, Duraklatıldı ve Ayarlar pencereleri
+- Yeni yazı tipleri (Cinzel, Barlow) ve yeni uygulama ikonu
+- Uygulamadan çıkınca oyun kendiliğinden duraklar
