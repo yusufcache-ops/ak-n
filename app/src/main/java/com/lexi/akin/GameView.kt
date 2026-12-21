@@ -21,7 +21,10 @@ import com.lexi.akin.game.World
 import com.lexi.akin.update.UpdateState
 import com.lexi.akin.update.Updater
 import kotlin.math.ceil
+import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.hypot
 
 /**
@@ -78,8 +81,10 @@ class GameView(ctx: Context) : View(ctx) {
 
     /** Zemin atlası: 16 karo yan yana, sırası Terrain.groundCode. */
     private lateinit var ground: Bitmap
-    /** Süs görselleri, Terrain'deki süs kodu sırasıyla (0 boş). Tabanı görselin alt kenarıdır. */
+    // Süs, ağaç ve küçük bitki görselleri, Terrain'deki kod sırasıyla. Tabanı görselin alt kenarıdır.
     private lateinit var props: Array<Bitmap?>
+    private lateinit var trees: Array<Bitmap>
+    private lateinit var decals: Array<Bitmap?>
     // Kahraman (PixelLab piksel art): atlasta satır = yön (World.dir8 sırası), sütun = kare, hücre CELL piksel
     private lateinit var heroIdle: Bitmap
     private lateinit var heroWalk: Bitmap
@@ -107,8 +112,16 @@ class GameView(ctx: Context) : View(ctx) {
     private fun loadSprites() {
         ground = raw(R.drawable.ground)
         props = arrayOf(
-            null, raw(R.drawable.prop_tree), raw(R.drawable.prop_rock), raw(R.drawable.prop_bush), raw(R.drawable.prop_gravestone),
+            null, raw(R.drawable.prop_rock), raw(R.drawable.prop_bush), raw(R.drawable.prop_gravestone),
             raw(R.drawable.prop_bones), raw(R.drawable.prop_wall), raw(R.drawable.prop_torch),
+        )
+        trees = arrayOf(
+            raw(R.drawable.prop_tree_pine), raw(R.drawable.prop_tree_fir), raw(R.drawable.prop_tree_oak),
+            raw(R.drawable.prop_tree_birch), raw(R.drawable.prop_tree_dead),
+        )
+        decals = arrayOf(
+            null, raw(R.drawable.prop_decal_tuft), raw(R.drawable.prop_decal_flower_white),
+            raw(R.drawable.prop_decal_flower_blue), raw(R.drawable.prop_decal_mushroom),
         )
         // Piksel art olduğu gibi yüklenir; çizerken tam sayı katıyla, yumuşatmadan büyütülür
         heroIdle = raw(R.drawable.hero_idle)
@@ -153,7 +166,12 @@ class GameView(ctx: Context) : View(ctx) {
     private val drawId = IntArray(World.MAX_ENEMIES + MAX_PROPS + 1)
     private val propX = FloatArray(MAX_PROPS)
     private val propY = FloatArray(MAX_PROPS)
+    /** Süs kodu; ağaçlar için TREE_KIND + ağaç türü. */
     private val propKind = IntArray(MAX_PROPS)
+    /** Görünen zemin karolarının köşe kodları (bir karede iki kez hesaplanmasın). */
+    private var groundCodes = IntArray(0)
+    /** Rüzgâr için durmadan akan süre (oyun duraklayınca durur). */
+    private var windTime = 0f
 
     fun resume() {
         running = true
@@ -288,6 +306,7 @@ class GameView(ctx: Context) : View(ctx) {
         val dt = if (lastNanos == 0L) 0f else (now - lastNanos) / 1e9f
         lastNanos = now
         if (screen == Screen.GAME) {
+            windTime += dt.coerceAtMost(World.MAX_DT)
             world.update(dt)
             if (world.over) { screen = Screen.OVER; releaseStick() }
         }
@@ -333,7 +352,7 @@ class GameView(ctx: Context) : View(ctx) {
     private var top = 0f
 
     /**
-     * Zemin: çimen ve toprak yol karoları (piksel art, tam [k] katıyla).
+     * Zemin: çimen ve toprak yol karoları (piksel art, tam [k] katıyla), üstünde rüzgârda sallanan küçük bitkiler.
      * Her karo dört köşesinin çimen/toprak oluşuna göre atlastan seçilir; kamera piksele oturduğu için karolar tam biter.
      */
     private fun drawGround(c: Canvas) {
@@ -343,17 +362,31 @@ class GameView(ctx: Context) : View(ctx) {
         val iy0 = floor(top / t).toInt()
         val ix1 = floor((left + wvW) / t).toInt()
         val iy1 = floor((top + wvH) / t).toInt()
+        val cols = ix1 - ix0 + 1
+        val need = cols * (iy1 - iy0 + 1)
+        if (groundCodes.size < need) groundCodes = IntArray(need)
         val ox = Math.round(left * ws)
         val oy = Math.round(top * ws)
+        pixel.colorFilter = null
+        pixel.alpha = 255
         for (iy in iy0..iy1) {
             val y = iy * size - oy
             for (ix in ix0..ix1) {
                 val code = Terrain.groundCode(ix, iy)
+                groundCodes[(iy - iy0) * cols + ix - ix0] = code
+                val tile = Terrain.groundTile(ix, iy, code)
                 val x = ix * size - ox
-                src.set(code * GROUND_PX, 0, (code + 1) * GROUND_PX, GROUND_PX)
+                src.set(tile * GROUND_PX, 0, (tile + 1) * GROUND_PX, GROUND_PX)
                 dstPx.set(x, y, x + size, y + size)
                 c.drawBitmap(ground, src, dstPx, pixel)
             }
+        }
+        // Küçük bitkiler karoların üstüne, hepsi bittikten sonra (komşu karo üstünü örtmesin)
+        for (iy in iy0..iy1) for (ix in ix0..ix1) {
+            val kind = Terrain.decal(ix, iy, groundCodes[(iy - iy0) * cols + ix - ix0])
+            if (kind == 0) continue
+            val wx = Terrain.decalX(ix, iy); val wy = Terrain.decalY(ix, iy)
+            drawSway(c, decals[kind]!!, Math.round((wx - left) * ws), Math.round((wy - top) * ws), if (kind == Terrain.MUSHROOM) 0f else 1.2f, wx, wy)
         }
     }
 
@@ -414,6 +447,20 @@ class GameView(ctx: Context) : View(ctx) {
             p++
         }
 
+        // Görünen ağaçlar (boyları uzun: altta iki hücre pay)
+        val tc = Terrain.TREE_CELL
+        val cx0 = floor(l / tc).toInt() - 1
+        val cy0 = floor(tp / tc).toInt() - 1
+        val cx1 = floor((l + wvW) / tc).toInt() + 1
+        val cy1 = floor((tp + wvH) / tc).toInt() + 2
+        for (cy in cy0..cy1) for (cx in cx0..cx1) {
+            val kind = Terrain.tree(cx, cy)
+            if (kind < 0 || p >= MAX_PROPS) continue
+            propX[p] = Terrain.treeX(cx, cy); propY[p] = Terrain.treeY(cx, cy); propKind[p] = TREE_KIND + kind
+            drawKey[n] = propY[p]; drawId[n] = PROP_ID - p; n++
+            p++
+        }
+
         // Araya sokarak sıralama: eleman sayısı az, bellek ayırmaz
         for (a in 1 until n) {
             val key = drawKey[a]; val id = drawId[a]
@@ -429,25 +476,74 @@ class GameView(ctx: Context) : View(ctx) {
                 id >= 0 -> drawEnemy(c, id)
                 else -> {
                     val q = PROP_ID - id
-                    val x = propX[q] - l; val y = propY[q] - tp
-                    drawProp(c, props[propKind[q]]!!, x, y)
+                    drawProp(c, q)
                 }
             }
         }
     }
 
-    /** Süsü çizer: görselin alt kenarının ortası (tabanı) dünyadaki (x, y) noktasına gelir. Piksel art, tam [k] katıyla. */
-    private fun drawProp(c: Canvas, b: Bitmap, x: Float, y: Float) {
-        val px = Math.round(x * ws)
-        val py = Math.round(y * ws)
-        val w = b.width * k
-        dstPx.set(px - w / 2, py - b.height * k, px - w / 2 + w, py)
+    /** Süsü ya da ağacı çizer: görselin alt kenarının ortası (tabanı) dünyadaki yerine gelir. */
+    private fun drawProp(c: Canvas, q: Int) {
+        val kind = propKind[q]
+        val b: Bitmap
+        val sway: Float
+        if (kind >= TREE_KIND) {
+            b = trees[kind - TREE_KIND]
+            sway = if (kind - TREE_KIND == Terrain.DEAD) 1f else 2.4f
+        } else {
+            b = props[kind]!!
+            sway = if (kind == Terrain.BUSH) 1.2f else 0f
+        }
+        val px = Math.round((propX[q] - left) * ws)
+        val py = Math.round((propY[q] - top) * ws)
         pixel.colorFilter = null
         pixel.alpha = 255
+        if (kind >= TREE_KIND) {
+            // Kahraman ağacın arkasında kalıyorsa ağaç saydamlaşır: kahraman hep görünsün
+            val h = world.hero
+            val dx = h.x - propX[q]; val dy = propY[q] - h.y
+            if (dy > 0f && dy < b.height * 2f + 30f && dx > -b.width - 20f && dx < b.width + 20f) pixel.alpha = 105
+        }
         c.save()
         c.scale(1f / ws, 1f / ws)
-        c.drawBitmap(b, null, dstPx, pixel)
+        drawSway(c, b, px, py, sway, propX[q], propY[q])
         c.restore()
+        pixel.alpha = 255
+    }
+
+    /**
+     * Görseli ekran pikseli (px, py) tabanına oturtup rüzgârda sallanır gibi çizer: taban sabit kalır, yukarı çıktıkça
+     * satırlar tam sanat pikseli kadar yana kayar (piksel art bozulmaz). [amp] tepedeki en büyük kayma (sanat pikseli),
+     * 0 ise düz çizilir. Dalga dünyadaki konuma göre ilerler: rüzgâr araziyi süpürür gibi görünür.
+     * Tuval ekran pikseli ölçeğinde olmalıdır.
+     */
+    private fun drawSway(c: Canvas, b: Bitmap, px: Int, py: Int, amp: Float, wx: Float, wy: Float) {
+        val w = b.width * k
+        val x0 = px - w / 2
+        val bh = b.height
+        if (amp <= 0f) {
+            dstPx.set(x0, py - bh * k, x0 + w, py)
+            c.drawBitmap(b, null, dstPx, pixel)
+            return
+        }
+        // Rüzgâr: hızlı salınım, üstünde yavaşça gelip geçen esinti
+        val gust = 0.55f + 0.45f * sin(windTime * 0.6f + wx * 0.0021f + wy * 0.0013f)
+        val s = sin(windTime * 2.1f + wx * 0.006f + wy * 0.004f) * amp * gust + amp * 0.35f * gust
+        val mag = abs(s)
+        val dir = if (s >= 0f) k else -k
+        // Aşağıdan yukarı: kayma 0, 1, 2... sanat pikseli olan şeritler. Yükseklik oranı h için kayma mag * h^2.
+        var rowBottom = bh            // şeridin alt satırı (dahil değil), görsel satırı olarak
+        var n = 0
+        while (rowBottom > 0) {
+            // Kaymanın n + 0.5'i geçtiği yükseklik: bu şeridin üst sınırı
+            val hTop = if (mag <= n + 0.5f) 1f else sqrt((n + 0.5f) / mag)
+            val rowTop = if (hTop >= 1f) 0 else maxOf(0, minOf(rowBottom - 1, bh - Math.round(hTop * bh)))
+            src.set(0, rowTop, b.width, rowBottom)
+            dstPx.set(x0 + n * dir, py - (bh - rowTop) * k, x0 + n * dir + w, py - (bh - rowBottom) * k)
+            c.drawBitmap(b, src, dstPx, pixel)
+            rowBottom = rowTop
+            n++
+        }
     }
 
     private fun drawEnemy(c: Canvas, i: Int) {
@@ -802,7 +898,9 @@ class GameView(ctx: Context) : View(ctx) {
         const val FADE_TIME = 0.35f
         /** Ekranın dışına taşan görseller için pay. */
         const val CULL = 120f
-        const val MAX_PROPS = 96
+        const val MAX_PROPS = 420
+        /** propKind'de ağaçların başladığı değer. */
+        const val TREE_KIND = 100
         const val HERO_ID = Int.MAX_VALUE
         const val PROP_ID = -1
 

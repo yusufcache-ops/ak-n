@@ -1,6 +1,6 @@
 """Zemin karolarını ve süs nesnelerini oyunun kullandığı hâle getirir.
 - ground.png: PixelLab Wang setindeki 16 karo, köşe koduna göre yan yana dizilir.
-  Kod = KB*8 + KD*4 + GB*2 + GD (köşe çimense 1, topraksa 0); karo x = kod * 32.
+  Kod = KB*8 + KD*4 + GB*2 + GD (köşe çimense 1, topraksa 0); karo x = kod * 32. Sonuna aynalı çeşitler eklenir.
 - prop_<ad>.png: nesnenin boş kenarları kırpılır (alt kenar nesnenin tabanı olur).
 Kullanım: python3 tools/pl_zemin.py   (depo kökünden)"""
 import json, os
@@ -22,6 +22,16 @@ for t in meta['tileset_data']['tiles']:
     out.paste(sheet.crop((b['x'], b['y'], b['x'] + b['width'], b['y'] + b['height'])), (code * T, 0))
     seen.add(code)
 assert seen == set(range(16)), sorted(seen)
+# Tekrar hissini kırmak için düz çimen (15) ve düz toprak (0) karolarının aynalanmış hâlleri eklenir:
+# 16-18 çimen (yatay, dikey, ikisi), 19-21 toprak. Ayna kenarları yine kendisiyle uyuşur.
+wide = Image.new('RGBA', (T * 22, T), (0, 0, 0, 0))
+wide.paste(out, (0, 0))
+i = 16
+for code in (15, 0):
+    tile = out.crop((code * T, 0, (code + 1) * T, T))
+    for flip in (tile.transpose(Image.FLIP_LEFT_RIGHT), tile.transpose(Image.FLIP_TOP_BOTTOM), tile.transpose(Image.ROTATE_180)):
+        wide.paste(flip, (i * T, 0)); i += 1
+out = wide
 out.save(os.path.join(CIKTI, 'ground.png'))
 print('ground', out.size)
 

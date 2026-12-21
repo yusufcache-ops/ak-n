@@ -231,14 +231,91 @@ class AkinTest {
             assertEquals(k, Terrain.prop(ix, iy))
             if (k != Terrain.NONE) {
                 count++
-                // Süs kendi karosunun içinde kalır
+                // Süs kendi hücresinin içinde kalır
                 assertTrue(Terrain.propX(ix, iy) in ix * Terrain.TILE..(ix + 1) * Terrain.TILE)
                 assertTrue(Terrain.propY(ix, iy) in iy * Terrain.TILE..(iy + 1) * Terrain.TILE)
             }
         }
-        // Yaklaşık her dört hücrede bir süs: ne boş ne kalabalık
         val ratio = count / (81f * 81f)
-        assertTrue(ratio > 0.2f && ratio < 0.3f)
+        assertTrue(ratio > 0.15f && ratio < 0.25f)
+    }
+
+    @Test fun ormanlarKumeHalindeVeDengeli() {
+        var trees = 0; var withNeighbour = 0
+        val n = 200
+        for (cx in -n..n) for (cy in -n..n) {
+            val t = Terrain.tree(cx, cy)
+            assertEquals(t, Terrain.tree(cx, cy))
+            assertTrue(t in -1..4)
+            if (t >= 0) {
+                trees++
+                if (Terrain.tree(cx + 1, cy) >= 0 || Terrain.tree(cx, cy + 1) >= 0) withNeighbour++
+            }
+        }
+        // Dengeli: arazinin ne çoğu ne azı ağaçlık
+        val share = trees / ((2 * n + 1f) * (2 * n + 1f))
+        assertTrue("ağaç oranı $share", share > 0.12f && share < 0.4f)
+        // Ağaçların çoğu tek başına değil, kümeler (ormanlar) hâlinde
+        assertTrue(withNeighbour > trees * 0.6f)
+        // Başlangıç noktasının çevresi açık
+        for (cx in -2..1) for (cy in -2..1) assertEquals(-1, Terrain.tree(cx, cy))
+    }
+
+    /** Verilen türde engeli olan ilk hücreyi bulur. */
+    private fun findTree(): Pair<Int, Int> {
+        for (cx in 3..400) for (cy in 3..40) if (Terrain.tree(cx, cy) >= 0) return cx to cy
+        error("ağaç bulunamadı")
+    }
+
+    @Test fun kahramanGovdeninIcindenGecemez() {
+        val (cx, cy) = findTree()
+        val tx = Terrain.treeX(cx, cy); val ty = Terrain.treeY(cx, cy) - Terrain.TRUNK_UP
+        val w = World(1)
+        w.hero.cooldown = 1e9f
+        // Gövdenin solundan sağa doğru, tam üstüne yürü
+        w.hero.x = tx - 60f; w.hero.y = ty + 2f
+        w.moveX = 1f
+        var closest = Float.MAX_VALUE
+        repeat(120) { w.update(1f / 120f); closest = minOf(closest, hypot(w.hero.x - tx, w.hero.y - ty)) }
+        assertTrue("en yakın $closest", closest >= Terrain.TRUNK_R + World.HERO_FOOT - 0.5f)
+        // Takılıp kalmaz: gövdenin çevresinden dolanıp öbür tarafa geçer
+        assertTrue(w.hero.x > tx + 20f)
+    }
+
+    @Test fun iskeletDolanirHayaletIcindenGecer() {
+        val (cx, cy) = findTree()
+        val tx = Terrain.treeX(cx, cy); val ty = Terrain.treeY(cx, cy) - Terrain.TRUNK_UP
+        for (type in intArrayOf(World.SKELETON, World.WRAITH)) {
+            val w = World(1)
+            w.hero.cooldown = 1e9f; w.hero.invuln = 1e9f
+            w.hero.x = tx + 300f; w.hero.y = ty + 1f
+            w.addEnemy(type, tx - 80f, ty + 1f)
+            var closest = Float.MAX_VALUE
+            repeat(300) { w.update(1f / 120f); closest = minOf(closest, hypot(w.ex[0] - tx, w.ey[0] - ty)) }
+            if (type == World.SKELETON) assertTrue("iskelet $closest", closest >= Terrain.TRUNK_R + World.ENEMY_FOOT - 0.5f)
+            else assertTrue("hayalet $closest", closest < 5f)
+            // İkisi de kahramana ulaşır
+            assertTrue(w.ex[0] > tx + 150f)
+        }
+    }
+
+    @Test fun kucukBitkilerYalnizCimende() {
+        var count = 0
+        for (x in -100..100) for (y in -100..100) {
+            val code = Terrain.groundCode(x, y)
+            val d = Terrain.decal(x, y, code)
+            assertTrue(d in 0..4)
+            if (code != 15) assertEquals(0, d)
+            if (d != 0) {
+                count++
+                assertTrue(Terrain.decalX(x, y) in x * Terrain.GROUND..(x + 1) * Terrain.GROUND)
+            }
+            // Düz karolar dört çeşitten biri, geçişler kendi kodu
+            val t = Terrain.groundTile(x, y, code)
+            if (code in 1..14) assertEquals(code, t) else assertTrue(t in 0..21)
+        }
+        val share = count / (201f * 201f)
+        assertTrue("bitki oranı $share", share > 0.05f && share < 0.3f)
     }
 
     @Test fun zeminYollariSabitVeSeyrek() {

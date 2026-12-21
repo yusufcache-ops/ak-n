@@ -129,6 +129,8 @@ class World(seed: Long = System.nanoTime()) {
         if (h.moving) {
             h.x += mx * HERO_SPEED * dt
             h.y += my * HERO_SPEED * dt
+            Terrain.push(h.x, h.y, HERO_FOOT)
+            h.x = Terrain.outX; h.y = Terrain.outY
             h.faceX = moveX / len
             h.faceY = moveY / len
             h.walkTime += dt
@@ -204,6 +206,11 @@ class World(seed: Long = System.nanoTime()) {
                 val step = min(t.speed * dt, d - touch * 0.85f)
                 ex[i] += dx / d * step
                 ey[i] += dy / d * step
+                // Hayalet her şeyin içinden geçer; diğerleri gövdelerin ve kayaların çevresinden dolanır
+                if (etype[i] != WRAITH) {
+                    Terrain.push(ex[i], ey[i], ENEMY_FOOT)
+                    ex[i] = Terrain.outX; ey[i] = Terrain.outY
+                }
             }
             if (d < touch && !h.dead && h.invuln <= 0f) hurtHero(t.damage)
             i++
@@ -315,6 +322,9 @@ class World(seed: Long = System.nanoTime()) {
 
         const val HERO_SPEED = 420f
         const val HERO_RADIUS = 28f
+        /** Engellere çarpışmada ayak izinin yarıçapı (gövdeden küçük: ağaçların arasından geçilebilsin). */
+        const val HERO_FOOT = 14f
+        const val ENEMY_FOOT = 12f
         const val HERO_HP = 100f
         const val INVULN_TIME = 0.5f
         const val HURT_TIME = 0.25f
@@ -407,25 +417,40 @@ class Joystick(val radius: Float = 100f, private val deadZone: Float = 0.12f) {
 }
 
 /**
- * Sonsuz arazi: zemin (çimen ve toprak yollar) ile üstündeki süsler konuma bağlı sabit rastgelelikle belirlenir,
- * yani aynı yere her dönüşte aynı şeyler görülür ve hiçbir şey saklanmaz.
+ * Sonsuz arazi: zemin (çimen ve toprak yollar), ormanlar, süsler ve küçük bitkiler konuma bağlı sabit
+ * rastgelelikle belirlenir; aynı yere her dönüşte aynı şeyler görülür ve hiçbir şey saklanmaz.
  */
 object Terrain {
     /** Süslerin yerleştirildiği hücrenin kenarı (dünya birimi): her hücrede en fazla bir süs olur. */
     const val TILE = 256f
+    /** Ağaçların yerleştirildiği hücrenin kenarı: her hücrede en fazla bir ağaç olur. */
+    const val TREE_CELL = 128f
     /** Bir zemin karosunun kenarı (dünya birimi; 32 sanat pikseli). */
     const val GROUND = 64f
 
+    // Süsler
     const val NONE = 0
-    const val TREE = 1
-    const val ROCK = 2
-    const val BUSH = 3
-    const val GRAVE = 4
-    const val BONES = 5
-    const val WALL = 6
-    const val TORCH = 7
+    const val ROCK = 1
+    const val BUSH = 2
+    const val GRAVE = 3
+    const val BONES = 4
+    const val WALL = 5
+    const val TORCH = 6
 
-    /** Karo (ix, iy) ve tuz için 0..1 arası sabit değer. */
+    // Ağaçlar (yoksa -1)
+    const val PINE = 0
+    const val FIR = 1
+    const val OAK = 2
+    const val BIRCH = 3
+    const val DEAD = 4
+
+    // Küçük bitkiler (yoksa 0)
+    const val TUFT = 1
+    const val FLOWER_WHITE = 2
+    const val FLOWER_BLUE = 3
+    const val MUSHROOM = 4
+
+    /** Hücre (ix, iy) ve tuz için 0..1 arası sabit değer. */
     fun rand(ix: Int, iy: Int, salt: Int): Float {
         var h = ix * 374761393 + iy * 668265263 + salt * 1274126177
         h = (h xor (h ushr 13)) * 1103515245
@@ -433,24 +458,27 @@ object Terrain {
         return (h and 0xFFFFFF) / 16777216f
     }
 
-    /** Yumuşak gürültü: (x, y) noktasında 0..1; [PATH_PERIOD] karoda bir değişir. */
-    private fun noise(x: Int, y: Int): Float {
-        val gx = Math.floorDiv(x, PATH_PERIOD); val gy = Math.floorDiv(y, PATH_PERIOD)
-        var fx = Math.floorMod(x, PATH_PERIOD) / PATH_PERIOD.toFloat()
-        var fy = Math.floorMod(y, PATH_PERIOD) / PATH_PERIOD.toFloat()
+    /** Yumuşak gürültü: (x, y) noktasında 0..1; [period] adımda bir değişir. */
+    fun noise(x: Int, y: Int, period: Int, salt: Int): Float {
+        val gx = Math.floorDiv(x, period); val gy = Math.floorDiv(y, period)
+        var fx = Math.floorMod(x, period) / period.toFloat()
+        var fy = Math.floorMod(y, period) / period.toFloat()
         fx = fx * fx * (3f - 2f * fx); fy = fy * fy * (3f - 2f * fy)
-        val a = rand(gx, gy, 9); val b = rand(gx + 1, gy, 9)
-        val c = rand(gx, gy + 1, 9); val d = rand(gx + 1, gy + 1, 9)
+        val a = rand(gx, gy, salt); val b = rand(gx + 1, gy, salt)
+        val c = rand(gx, gy + 1, salt); val d = rand(gx + 1, gy + 1, salt)
         return (a + (b - a) * fx) * (1f - fy) + (c + (d - c) * fx) * fy
     }
 
+    // ---------------------------------------------------------------- zemin
+
     /**
-     * Zemin karolarının köşesi (vx, vy) toprak mı. Gürültünün orta değerine yakın yerler toprak sayılır:
-     * bu, arazide kıvrılarak dolaşan yollar verir.
+     * Zemin karolarının köşesi (vx, vy) toprak mı. İki katmanlı gürültünün orta değerine yakın yerler toprak sayılır:
+     * bu, arazide kıvrılarak dolaşan, yer yer genişleyip daralan yollar verir.
      */
     fun isDirt(vx: Int, vy: Int): Boolean {
-        val n = noise(vx, vy)
-        return n > 0.5f - PATH_WIDTH && n < 0.5f + PATH_WIDTH
+        val n = noise(vx, vy, 16, 9) * 0.72f + noise(vx, vy, 5, 10) * 0.28f
+        val width = 0.018f + 0.05f * noise(vx, vy, 9, 11)
+        return n > 0.5f - width && n < 0.5f + width
     }
 
     /**
@@ -461,18 +489,81 @@ object Terrain {
         (if (isDirt(ix, iy)) 0 else 8) + (if (isDirt(ix + 1, iy)) 0 else 4) +
             (if (isDirt(ix, iy + 1)) 0 else 2) + (if (isDirt(ix + 1, iy + 1)) 0 else 1)
 
+    /**
+     * Karonun atlastaki yeri: düz çimen ve düz toprak için dört çeşitten biri (asıl ya da aynalı; tekrar hissini kırar),
+     * geçiş karoları için köşe kodunun kendisi.
+     */
+    fun groundTile(ix: Int, iy: Int, code: Int): Int {
+        if (code != 15 && code != 0) return code
+        val v = (rand(ix, iy, 12) * 4f).toInt().coerceAtMost(3)
+        return if (v == 0) code else (if (code == 15) 15 else 18) + v
+    }
+
+    /**
+     * Çimen karosundaki küçük bitki (ot öbeği, çiçek, mantar) ya da 0. Çiçekler çayırlarda, mantarlar ormanda sıklaşır.
+     * [code] karonun köşe kodudur: yalnız düz çimende bitki olur.
+     */
+    fun decal(ix: Int, iy: Int, code: Int): Int {
+        if (code != 15) return 0
+        val r = rand(ix, iy, 13)
+        val meadow = noise(ix, iy, 7, 14)
+        if (meadow > 0.62f) {
+            // Çiçekli çayır
+            return when {
+                r < 0.16f -> FLOWER_WHITE
+                r < 0.30f -> FLOWER_BLUE
+                r < 0.44f -> TUFT
+                else -> 0
+            }
+        }
+        val wood = forest(Math.floorDiv(ix, 2), Math.floorDiv(iy, 2))
+        return when {
+            r < 0.07f -> TUFT
+            wood > FOREST_EDGE && r < 0.13f -> MUSHROOM
+            r > 0.985f -> FLOWER_WHITE
+            else -> 0
+        }
+    }
+
+    /** Bitkinin karo içindeki yeri (tabanının ortası, dünya birimi). */
+    fun decalX(ix: Int, iy: Int): Float = ix * GROUND + 14f + rand(ix, iy, 15) * (GROUND - 28f)
+    fun decalY(ix: Int, iy: Int): Float = iy * GROUND + 30f + rand(ix, iy, 16) * (GROUND - 34f)
+
+    // ---------------------------------------------------------------- ağaçlar ve süsler
+
+    /** Ağaç hücresinde (cx, cy) orman yoğunluğu, 0..1: [FOREST_EDGE] üstü ormandır. */
+    fun forest(cx: Int, cy: Int): Float = noise(cx, cy, 9, 5) * 0.8f + noise(cx, cy, 3, 6) * 0.2f
+
+    /** Hücredeki ağacın türü ya da -1. Ormanda sık, dışarıda tek tük; başlangıç noktasının çevresi boştur. */
+    fun tree(cx: Int, cy: Int): Int {
+        if (cx in -2..1 && cy in -2..1) return -1
+        val r = rand(cx, cy, 7)
+        val wood = r < 0.72f && forest(cx, cy) > FOREST_EDGE
+        if (!wood && r > 0.03f) return -1
+        val t = rand(cx, cy, 8)
+        // Ormanın bir kısmı iğne yapraklı, bir kısmı yapraklıdır
+        return if (noise(cx, cy, 14, 17) < 0.5f) {
+            if (t < 0.55f) PINE else if (t < 0.93f) FIR else DEAD
+        } else {
+            if (t < 0.5f) OAK else if (t < 0.82f) BIRCH else DEAD
+        }
+    }
+
+    /** Ağacın dünyadaki yeri (gövdesinin dibi). */
+    fun treeX(cx: Int, cy: Int): Float = cx * TREE_CELL + 24f + rand(cx, cy, 18) * (TREE_CELL - 48f)
+    fun treeY(cx: Int, cy: Int): Float = cy * TREE_CELL + 24f + rand(cx, cy, 19) * (TREE_CELL - 48f)
+
     /** Hücredeki süs. Başlangıç noktasının çevresi boş bırakılır. */
     fun prop(ix: Int, iy: Int): Int {
         if (ix in -1..0 && iy in -1..0) return NONE
         val r = rand(ix, iy, 2)
         return when {
-            r < 0.06f -> TREE
-            r < 0.11f -> ROCK
-            r < 0.16f -> BUSH
-            r < 0.19f -> GRAVE
-            r < 0.22f -> BONES
-            r < 0.24f -> WALL
-            r < 0.25f -> TORCH
+            r < 0.05f -> ROCK
+            r < 0.11f -> BUSH
+            r < 0.14f -> GRAVE
+            r < 0.17f -> BONES
+            r < 0.19f -> WALL
+            r < 0.20f -> TORCH
             else -> NONE
         }
     }
@@ -481,6 +572,64 @@ object Terrain {
     fun propX(ix: Int, iy: Int): Float = ix * TILE + 56f + rand(ix, iy, 3) * (TILE - 112f)
     fun propY(ix: Int, iy: Int): Float = iy * TILE + 56f + rand(ix, iy, 4) * (TILE - 112f)
 
-    private const val PATH_PERIOD = 12
-    private const val PATH_WIDTH = 0.045f
+    // ---------------------------------------------------------------- çarpışma
+
+    /** Son [push] çağrısının sonucu (bellek ayırmamak için alanlarda tutulur). */
+    var outX = 0f
+        private set
+    var outY = 0f
+        private set
+
+    /**
+     * (x, y) noktasındaki [r] yarıçaplı bir ayak izini ağaç gövdelerinin, kayaların, mezar taşlarının ve duvarların
+     * dışına iter. Sonuç [outX], [outY]'dedir. Çalı, kemik, meşale ve küçük bitkiler engel değildir.
+     */
+    fun push(x: Float, y: Float, r: Float) {
+        var px = x; var py = y
+        // Ağaç dibi hücrenin kenarından en az 24 birim içeridedir: en yakın 2x2 hücreye bakmak yeter
+        val tx = Math.floor((x - TREE_CELL / 2f) / TREE_CELL.toDouble()).toInt()
+        val ty = Math.floor((y - TREE_CELL / 2f) / TREE_CELL.toDouble()).toInt()
+        for (cy in ty..ty + 1) for (cx in tx..tx + 1) {
+            if (tree(cx, cy) < 0) continue
+            val dx = px - treeX(cx, cy); val dy = py - (treeY(cx, cy) - TRUNK_UP)
+            val min = r + TRUNK_R
+            val d2 = dx * dx + dy * dy
+            if (d2 >= min * min) continue
+            if (d2 < 0.0001f) { py += min; continue }
+            val d = sqrt(d2)
+            px += dx / d * (min - d); py += dy / d * (min - d)
+        }
+        val qx = Math.floor((x - TILE / 2f) / TILE.toDouble()).toInt()
+        val qy = Math.floor((y - TILE / 2f) / TILE.toDouble()).toInt()
+        for (cy in qy..qy + 1) for (cx in qx..qx + 1) {
+            val kind = prop(cx, cy)
+            if (kind == ROCK || kind == GRAVE) {
+                val pr = if (kind == ROCK) ROCK_R else GRAVE_R
+                val dx = px - propX(cx, cy); val dy = py - (propY(cx, cy) - pr * 0.5f)
+                val min = r + pr
+                val d2 = dx * dx + dy * dy
+                if (d2 >= min * min) continue
+                if (d2 < 0.0001f) { py += min; continue }
+                val d = sqrt(d2)
+                px += dx / d * (min - d); py += dy / d * (min - d)
+            } else if (kind == WALL) {
+                // Duvar: yatay bir kutu; en az taşan eksenden dışarı itilir
+                val dx = px - propX(cx, cy); val dy = py - (propY(cx, cy) - WALL_HALF_H)
+                val ox = WALL_HALF_W + r - kotlin.math.abs(dx)
+                val oy = WALL_HALF_H + r - kotlin.math.abs(dy)
+                if (ox <= 0f || oy <= 0f) continue
+                if (ox < oy) px += if (dx >= 0f) ox else -ox else py += if (dy >= 0f) oy else -oy
+            }
+        }
+        outX = px; outY = py
+    }
+
+    const val FOREST_EDGE = 0.56f
+    /** Gövdenin yarıçapı ve merkezinin ağacın dibinden yukarı uzaklığı. */
+    const val TRUNK_R = 13f
+    const val TRUNK_UP = 8f
+    const val ROCK_R = 30f
+    const val GRAVE_R = 14f
+    const val WALL_HALF_W = 70f
+    const val WALL_HALF_H = 22f
 }
