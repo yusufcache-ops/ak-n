@@ -1,6 +1,7 @@
 package com.lexi.akin.game
 
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
@@ -16,8 +17,8 @@ class Hero {
     /** Baktığı yön (birim vektör). Durunca son yön korunur. */
     var faceX = 1f
     var faceY = 0f
-    /** Görselin baktığı taraf: yürürken yürüdüğü, vururken vurduğu yön. */
-    var lookLeft = false
+    /** Görselin baktığı yön, 0..7 ([World.dir8]): yürürken yürüdüğü, vururken vurduğu yön. Başta güney (ekrana dönük). */
+    var dir = 2
     var moving = false
     /** Yürüdüğü toplam süre (adım kareleri bundan seçilir). */
     var walkTime = 0f
@@ -37,6 +38,8 @@ class Hero {
     /** Son vuruşun yönü (birim vektör). */
     var attackX = 1f
     var attackY = 0f
+    /** Kılıç savruldu ama henüz değmedi: hasar [World.HIT_DELAY] sonra verilir. */
+    var hitPending = false
 }
 
 /** Canavar türü: hız, can, hasar, çarpışma yarıçapı. */
@@ -44,7 +47,7 @@ class EnemyType(val speed: Float, val hp: Float, val damage: Float, val radius: 
 
 /**
  * Oyun dünyası. Android'e bağımlı değildir, birim testleriyle denenir.
- * Birimler: ekran yüksekliği her telefonda [VIEW_H] dünya birimidir. Arazi sonsuzdur.
+ * Birimler: 2 dünya birimi = 1 sanat pikseli (48 piksellik karakter 96 birim boyundadır). Arazi sonsuzdur.
  * Canavarlar sabit boyutlu dizilerde tutulur: oyun sırasında bellek ayrılmaz.
  */
 class World(seed: Long = System.nanoTime()) {
@@ -64,8 +67,9 @@ class World(seed: Long = System.nanoTime()) {
     /** Hareket girdisi: joystick yönü, her eksen -1..1. */
     var moveX = 0f
     var moveY = 0f
-    /** Ekranın genişliği (dünya birimi): canavarlar ekranın dışında doğar. */
+    /** Ekranın görünen boyutu (dünya birimi): canavarlar ekranın dışında doğar. */
     var viewW = 2340f
+    var viewH = 1080f
 
     // Canavarlar: i. canavarın verisi her dizinin i. elemanında. Canlılar ve ölmekte olanlar karışıktır.
     var enemyCount = 0
@@ -128,7 +132,7 @@ class World(seed: Long = System.nanoTime()) {
             h.faceX = moveX / len
             h.faceY = moveY / len
             h.walkTime += dt
-            if (h.attackTime >= ATTACK_ANIM && (h.faceX > 0.2f || h.faceX < -0.2f)) h.lookLeft = h.faceX < 0f
+            if (h.attackTime >= ATTACK_ANIM) h.dir = dir8(h.faceX, h.faceY)
         }
     }
 
@@ -146,7 +150,7 @@ class World(seed: Long = System.nanoTime()) {
             spawnTimer += spawnInterval()
             if (enemyCount >= MAX_ENEMIES) continue
             // Ekranın köşesinden de uzakta, kahramanın çevresindeki bir çemberde
-            val dist = hypot(viewW, VIEW_H) / 2f + SPAWN_MARGIN
+            val dist = hypot(viewW, viewH) / 2f + SPAWN_MARGIN
             val a = rng.nextFloat() * 2f * PI.toFloat()
             // Goblinler ilk 20 saniyeden sonra, giderek artan oranda gelir
             val goblinChance = ((time - 20f) / 100f).coerceIn(0f, 1f) * 0.35f
@@ -241,9 +245,13 @@ class World(seed: Long = System.nanoTime()) {
 
     // ---------------------------------------------------------------- vuruş
 
-    /** Otomatik vuruş: menzilde canavar varsa en yakınına doğru kılıç savurur; yaydaki herkes hasar alır. */
+    /**
+     * Otomatik vuruş: menzilde canavar varsa en yakınına doğru kılıç savurur.
+     * Hasar savurmanın ortasında ([HIT_DELAY] sonra) verilir; o anda yaydaki herkes hasar alır.
+     */
     private fun attack(dt: Float) {
         val h = hero
+        if (h.hitPending && h.attackTime >= HIT_DELAY) { h.hitPending = false; strike() }
         if (h.cooldown > 0f) { h.cooldown -= dt; if (h.cooldown > 0f) return }
 
         var best = -1
@@ -261,8 +269,13 @@ class World(seed: Long = System.nanoTime()) {
         if (tl > 0.001f) { h.attackX = tx / tl; h.attackY = ty / tl }
         h.attackTime = 0f
         h.cooldown = ATTACK_INTERVAL
-        if (h.attackX > 0.2f || h.attackX < -0.2f) h.lookLeft = h.attackX < 0f
+        h.hitPending = true
+        h.dir = dir8(h.attackX, h.attackY)
+    }
 
+    /** Kılıç değdi: vuruş yönündeki yayda ve menzilde olan herkes hasar alır. */
+    private fun strike() {
+        val h = hero
         for (i in 0 until enemyCount) {
             if (edying[i] > 0f) continue
             val dx = ex[i] - h.x
@@ -291,7 +304,6 @@ class World(seed: Long = System.nanoTime()) {
     }
 
     companion object {
-        const val VIEW_H = 1080f
         const val MAX_DT = 0.05f
         const val CAM_FOLLOW = 9f
 
@@ -302,8 +314,11 @@ class World(seed: Long = System.nanoTime()) {
         const val HURT_TIME = 0.25f
         const val DEATH_DELAY = 1.4f
 
-        const val ATTACK_INTERVAL = 0.55f
-        const val ATTACK_ANIM = 0.22f
+        const val ATTACK_INTERVAL = 0.6f
+        /** Saldırı animasyonunun süresi (6 kare). */
+        const val ATTACK_ANIM = 0.36f
+        /** Savurmanın başından kılıcın değdiği ana kadar geçen süre. */
+        const val HIT_DELAY = 0.15f
         /** Kahramanın merkezinden canavarın kenarına en fazla uzaklık. */
         const val ATTACK_RANGE = 150f
         /** Yayın yarı açısı 75 derece. */
@@ -322,6 +337,15 @@ class World(seed: Long = System.nanoTime()) {
 
         const val MAX_SPARKS = 24
         const val SPARK_LIFE = 0.22f
+
+        /**
+         * Yön vektörünü 8 yönden birine çevirir: 0 doğu, 1 güneydoğu, 2 güney, 3 güneybatı,
+         * 4 batı, 5 kuzeybatı, 6 kuzey, 7 kuzeydoğu (y aşağı doğru artar).
+         */
+        fun dir8(x: Float, y: Float): Int {
+            val step = Math.round(atan2(y, x) / (PI.toFloat() / 4f))
+            return ((step % 8) + 8) % 8
+        }
 
         const val SKELETON = 0
         const val GOBLIN = 1

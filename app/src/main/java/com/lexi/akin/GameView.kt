@@ -7,6 +7,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -18,7 +20,6 @@ import com.lexi.akin.game.Terrain
 import com.lexi.akin.game.World
 import com.lexi.akin.update.UpdateState
 import com.lexi.akin.update.Updater
-import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -42,9 +43,20 @@ class GameView(ctx: Context) : View(ctx) {
     private var screen = Screen.GAME
     private var showFps = prefs.getBoolean("fps", true)
 
-    /** Bir dünya birimi kaç piksel (ekran yüksekliği = World.VIEW_H birim). */
-    private var scale = 0f
-    private var viewW = World.VIEW_H * 2f
+    /**
+     * İki ayrı ölçek vardır:
+     * - Dünya: 1 sanat pikseli ekranda tam [k] piksel olur (piksel art bozulmasın); 2 dünya birimi = 1 sanat pikseli,
+     *   yani bir dünya birimi [ws] = k / 2 pikseldir. Görünen alan ekrana göre biraz değişir.
+     * - Arayüz: ekran yüksekliği her telefonda [UI_H] birimdir (tasarımdaki 2340x1080 ekran); bir birim [us] pikseldir.
+     */
+    private var k = 0
+    private var ws = 0f
+    private var us = 0f
+    /** Arayüz birimiyle ekran genişliği. */
+    private var viewW = UI_H * 2f
+    /** Dünya birimiyle görünen alan. */
+    private var wvW = UI_H * 2f
+    private var wvH = UI_H
     private var insetL = 0f
     private var insetR = 0f
 
@@ -65,12 +77,11 @@ class GameView(ctx: Context) : View(ctx) {
     // ---------------------------------------------------------------- varlıklar
 
     private lateinit var grass: Array<Bitmap>
+    // Kahraman (PixelLab piksel art): atlasta satır = yön (World.dir8 sırası), sütun = kare, hücre HERO_CELL piksel
     private lateinit var heroIdle: Bitmap
-    private lateinit var heroWalk: Array<Bitmap>
-    private lateinit var heroAttack: Array<Bitmap>
-    private lateinit var heroHurt: Bitmap
+    private lateinit var heroWalk: Bitmap
+    private lateinit var heroAttack: Bitmap
     private lateinit var heroDeath: Bitmap
-    private lateinit var slash: Bitmap
     private lateinit var spark: Bitmap
     private lateinit var tree: Bitmap
     private lateinit var rock: Bitmap
@@ -80,10 +91,13 @@ class GameView(ctx: Context) : View(ctx) {
     private lateinit var enemyWalk: Array<Array<Bitmap>>
     private lateinit var enemyDeath: Array<Bitmap>
 
-    /** Görseli ekranda kaplayacağı boyuta (dünya birimi [units] genişlik) bir kez ölçekler: bellek ve çizim hafifler. */
-    private fun bmp(id: Int, units: Float): Bitmap {
-        val b = BitmapFactory.decodeResource(resources, id, BitmapFactory.Options().apply { inScaled = false })
-        val w = ceil(units * scale).toInt()
+    private fun raw(id: Int): Bitmap =
+        BitmapFactory.decodeResource(resources, id, BitmapFactory.Options().apply { inScaled = false })
+
+    /** Vektör görseli ekranda kaplayacağı boyuta ([units] birim genişlik, birimi [sc] piksel) bir kez ölçekler. */
+    private fun bmp(id: Int, units: Float, sc: Float = ws): Bitmap {
+        val b = raw(id)
+        val w = ceil(units * sc).toInt()
         if (w >= b.width) return b
         val s = Bitmap.createScaledBitmap(b, w, Math.round(w * b.height / b.width.toFloat()), true)
         b.recycle()
@@ -92,17 +106,16 @@ class GameView(ctx: Context) : View(ctx) {
 
     private fun loadSprites() {
         grass = arrayOf(bmp(R.drawable.tile_grass_a, 256f), bmp(R.drawable.tile_grass_b, 256f))
-        heroIdle = bmp(R.drawable.hero_knight_idle, 96f)
-        heroWalk = arrayOf(bmp(R.drawable.hero_knight_walk_1, 96f), bmp(R.drawable.hero_knight_walk_2, 96f))
-        heroAttack = arrayOf(bmp(R.drawable.hero_knight_attack_1, 96f), bmp(R.drawable.hero_knight_attack_2, 96f))
-        heroHurt = bmp(R.drawable.hero_knight_hurt, 96f)
-        heroDeath = bmp(R.drawable.hero_knight_death, 96f)
-        slash = bmp(R.drawable.fx_slash_arc, SLASH_SIZE)
+        // Piksel art olduğu gibi yüklenir; çizerken tam sayı katıyla, yumuşatmadan büyütülür
+        heroIdle = raw(R.drawable.hero_idle)
+        heroWalk = raw(R.drawable.hero_walk)
+        heroAttack = raw(R.drawable.hero_attack)
+        heroDeath = raw(R.drawable.hero_death)
         spark = bmp(R.drawable.fx_hit_spark, 96f)
         tree = bmp(R.drawable.prop_tree, 192f)
         rock = bmp(R.drawable.prop_rock, 100f)
         bush = bmp(R.drawable.prop_bush, 96f)
-        skull = bmp(R.drawable.ui_skull, 56f)
+        skull = bmp(R.drawable.ui_skull, 56f, us)
         enemyWalk = arrayOf(
             arrayOf(bmp(R.drawable.enemy_skeleton_walk_1, 96f), bmp(R.drawable.enemy_skeleton_walk_2, 96f)),
             arrayOf(bmp(R.drawable.enemy_goblin_walk_1, 72f), bmp(R.drawable.enemy_goblin_walk_2, 72f)),
@@ -120,6 +133,11 @@ class GameView(ctx: Context) : View(ctx) {
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sprite = Paint(Paint.FILTER_BITMAP_FLAG)
+    /** Piksel art için: yumuşatma yok. */
+    private val pixel = Paint()
+    private val hurtTint = PorterDuffColorFilter(0x99E0483A.toInt(), PorterDuff.Mode.SRC_ATOP)
+    private val src = Rect()
+    private val dstPx = Rect()
     private val rect = RectF()
     private val dst = RectF()
     private val tileDst = Rect()
@@ -173,18 +191,22 @@ class GameView(ctx: Context) : View(ctx) {
 
     private fun newGame() {
         world = World()
-        world.viewW = viewW
+        world.viewW = wvW; world.viewH = wvH
         hpShown = -1; secShown = -1; killsShown = -1
         screen = Screen.GAME
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         if (w == 0 || h == 0) return
-        val s = h / World.VIEW_H
-        val reload = s != scale
-        scale = s
-        viewW = w / scale
-        world.viewW = viewW
+        // Bir sanat pikseli ekranda kaç piksel: ekranda yaklaşık 480 sanat pikseli yükseklik görünsün
+        val nk = maxOf(2, Math.round(h / 480f))
+        val reload = nk != k || us != h / UI_H
+        k = nk
+        ws = k / 2f
+        us = h / UI_H
+        viewW = w / us
+        wvW = w / ws; wvH = h / ws
+        world.viewW = wvW; world.viewH = wvH
         if (reload) loadSprites()
         placeStick()
     }
@@ -194,27 +216,27 @@ class GameView(ctx: Context) : View(ctx) {
         val c = insets.displayCutout
         insetL = (c?.safeInsetLeft ?: 0).toFloat()
         insetR = (c?.safeInsetRight ?: 0).toFloat()
-        if (scale > 0f) placeStick()
+        if (us > 0f) placeStick()
         return super.onApplyWindowInsets(insets)
     }
 
-    private val padL get() = insetL / scale + 64f
-    private val padR get() = insetR / scale + 64f
+    private val padL get() = insetL / us + 64f
+    private val padR get() = insetR / us + 64f
 
     /** Joystick'in yeri sabittir: tasarımdaki gibi sol altta. */
-    private fun placeStick() = stick.setCenter(padL + 32f + STICK_BASE, World.VIEW_H - 88f - STICK_BASE)
+    private fun placeStick() = stick.setCenter(padL + 32f + STICK_BASE, UI_H - 88f - STICK_BASE)
 
     // ---------------------------------------------------------------- dokunma
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (scale == 0f) return true
+        if (us == 0f) return true
         val i = e.actionIndex
-        // Dokunma konumları dünya ölçeğine çevrilir (çizimle aynı birim)
+        // Dokunma konumları arayüz birimine çevrilir (çizimle aynı birim)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                val x = e.getX(i) / scale
-                val y = e.getY(i) / scale
+                val x = e.getX(i) / us
+                val y = e.getY(i) / us
                 if (screen != Screen.GAME) { menuTap(x, y); return true }
                 if (pauseBtn.contains(x, y)) { screen = Screen.PAUSE; releaseStick(); return true }
                 // Joystick'e ya da yakın çevresine basılınca tutulur
@@ -227,7 +249,7 @@ class GameView(ctx: Context) : View(ctx) {
             MotionEvent.ACTION_MOVE -> {
                 val idx = e.findPointerIndex(stickPointer)
                 if (stickPointer != -1 && idx >= 0) {
-                    stick.touch(e.getX(idx) / scale, e.getY(idx) / scale)
+                    stick.touch(e.getX(idx) / us, e.getY(idx) / us)
                     world.moveX = stick.x; world.moveY = stick.y
                 }
             }
@@ -264,7 +286,7 @@ class GameView(ctx: Context) : View(ctx) {
     // ---------------------------------------------------------------- kare
 
     override fun onDraw(c: Canvas) {
-        if (scale == 0f) return
+        if (us == 0f) return
         val now = System.nanoTime()
         val dt = if (lastNanos == 0L) 0f else (now - lastNanos) / 1e9f
         lastNanos = now
@@ -280,12 +302,22 @@ class GameView(ctx: Context) : View(ctx) {
             fpsFrames = 0; fpsTime = 0f
         }
 
+        // Kamera tam ekran pikseline oturtulur: piksel art kayarken titremez
+        left = Math.round((world.camX - wvW / 2f) * ws) / ws
+        top = Math.round((world.camY - wvH / 2f) * ws) / ws
+
+        // Dünya
         drawGround(c)
         c.save()
-        c.scale(scale, scale)
+        c.scale(ws, ws)
         drawFallen(c)
         drawSorted(c)
         drawEffects(c)
+        c.restore()
+
+        // Arayüz
+        c.save()
+        c.scale(us, us)
         // Pencere açıkken oyun arayüzü gizlenir (tasarımdaki gibi)
         if (screen == Screen.GAME) drawHud(c)
         when (screen) {
@@ -299,8 +331,9 @@ class GameView(ctx: Context) : View(ctx) {
         if (running) postInvalidateOnAnimation()
     }
 
-    private val left get() = world.camX - viewW / 2f
-    private val top get() = world.camY - World.VIEW_H / 2f
+    /** Ekranın sol üst köşesinin dünyadaki yeri (her karede hesaplanır). */
+    private var left = 0f
+    private var top = 0f
 
     /** Çimen karoları. Tam piksele oturtulur ki karolar arasında çizgi görünmesin. */
     private fun drawGround(c: Canvas) {
@@ -308,12 +341,12 @@ class GameView(ctx: Context) : View(ctx) {
         val l = left; val tp = top
         val ix0 = floor(l / t).toInt()
         val iy0 = floor(tp / t).toInt()
-        val ix1 = floor((l + viewW) / t).toInt()
-        val iy1 = floor((tp + World.VIEW_H) / t).toInt()
+        val ix1 = floor((l + wvW) / t).toInt()
+        val iy1 = floor((tp + wvH) / t).toInt()
         for (iy in iy0..iy1) for (ix in ix0..ix1) {
             tileDst.set(
-                Math.round((ix * t - l) * scale), Math.round((iy * t - tp) * scale),
-                Math.round(((ix + 1) * t - l) * scale), Math.round(((iy + 1) * t - tp) * scale),
+                Math.round((ix * t - l) * ws), Math.round((iy * t - tp) * ws),
+                Math.round(((ix + 1) * t - l) * ws), Math.round(((iy + 1) * t - tp) * ws),
             )
             c.drawBitmap(grass[Terrain.grass(ix, iy)], null, tileDst, sprite)
         }
@@ -327,18 +360,14 @@ class GameView(ctx: Context) : View(ctx) {
             val d = w.edying[i]
             if (d <= 0f) continue
             val x = w.ex[i] - l; val y = w.ey[i] - tp
-            if (x < -CULL || x > viewW + CULL || y < -CULL || y > World.VIEW_H + CULL) continue
+            if (x < -CULL || x > wvW + CULL || y < -CULL || y > wvH + CULL) continue
             val half = ENEMY_SIZE[w.etype[i]] / 2f
             sprite.alpha = (d / FADE_TIME * 255f).toInt().coerceIn(0, 255)
             dst.set(x - half, y - half * 1.66f, x + half, y + half * 0.34f)
             c.drawBitmap(enemyDeath[w.etype[i]], null, dst, sprite)
         }
         sprite.alpha = 255
-        if (w.hero.dead) {
-            val x = w.hero.x - l; val y = w.hero.y - tp
-            dst.set(x - 48f, y - 80f, x + 48f, y + 16f)
-            c.drawBitmap(heroDeath, null, dst, sprite)
-        }
+        if (w.hero.dead) drawHero(c)
     }
 
     /** Kahraman, canlı canavarlar ve süsler: y'ye göre sıralanır, aşağıdaki öndekinin üstüne çizilir. */
@@ -352,7 +381,7 @@ class GameView(ctx: Context) : View(ctx) {
         for (i in 0 until w.enemyCount) {
             if (w.edying[i] > 0f) continue
             val x = w.ex[i] - l; val y = w.ey[i] - tp
-            if (x < -CULL || x > viewW + CULL || y < -CULL || y > World.VIEW_H + CULL) continue
+            if (x < -CULL || x > wvW + CULL || y < -CULL || y > wvH + CULL) continue
             drawKey[n] = w.ey[i]; drawId[n] = i; n++
         }
 
@@ -360,8 +389,8 @@ class GameView(ctx: Context) : View(ctx) {
         val t = Terrain.TILE
         val ix0 = floor(l / t).toInt() - 1
         val iy0 = floor(tp / t).toInt() - 1
-        val ix1 = floor((l + viewW) / t).toInt() + 1
-        val iy1 = floor((tp + World.VIEW_H) / t).toInt() + 1
+        val ix1 = floor((l + wvW) / t).toInt() + 1
+        val iy1 = floor((tp + wvH) / t).toInt() + 1
         var p = 0
         for (iy in iy0..iy1) for (ix in ix0..ix1) {
             val kind = Terrain.prop(ix, iy)
@@ -373,10 +402,10 @@ class GameView(ctx: Context) : View(ctx) {
 
         // Araya sokarak sıralama: eleman sayısı az, bellek ayırmaz
         for (a in 1 until n) {
-            val k = drawKey[a]; val id = drawId[a]
+            val key = drawKey[a]; val id = drawId[a]
             var b = a - 1
-            while (b >= 0 && drawKey[b] > k) { drawKey[b + 1] = drawKey[b]; drawId[b + 1] = drawId[b]; b-- }
-            drawKey[b + 1] = k; drawId[b + 1] = id
+            while (b >= 0 && drawKey[b] > key) { drawKey[b + 1] = drawKey[b]; drawId[b + 1] = drawId[b]; b-- }
+            drawKey[b + 1] = key; drawId[b + 1] = id
         }
 
         for (a in 0 until n) {
@@ -407,55 +436,58 @@ class GameView(ctx: Context) : View(ctx) {
         val frame = enemyWalk[type][((w.time / ENEMY_FRAME + w.ephase[i] * 2f).toInt()) and 1]
         // Konum ayakların ortasıdır
         dst.set(x - half, y - half * 1.66f, x + half, y + half * 0.34f)
-        mirrored(c, frame, w.hero.x < w.ex[i], x, y)
-    }
-
-    private fun drawHero(c: Canvas) {
-        val h = world.hero
-        val x = h.x - left
-        val y = h.y - top
-        val frame = when {
-            h.hurtTime > 0f -> heroHurt
-            h.attackTime < World.ATTACK_ANIM -> heroAttack[if (h.attackTime < 0.09f) 0 else 1]
-            h.moving -> heroWalk[(h.walkTime / WALK_FRAME).toInt() and 1]
-            else -> heroIdle
-        }
-        // Hasardan sonraki korunma süresinde yanıp söner
-        if (h.invuln > 0f && h.hurtTime <= 0f && ((h.invuln * 14f).toInt() and 1) == 0) sprite.alpha = 120
-        // Konum ayakların ortasıdır (96'lık karede yaklaşık y = 80)
-        dst.set(x - 48f, y - 80f, x + 48f, y + 16f)
-        mirrored(c, frame, h.lookLeft, x, y)
-        sprite.alpha = 255
-    }
-
-    /** Görseli [dst]'ye çizer; [flip] ise (x, y) çevresinde yatay aynalar. */
-    private fun mirrored(c: Canvas, b: Bitmap, flip: Boolean, x: Float, y: Float) {
-        if (flip) {
+        if (w.hero.x < w.ex[i]) {
+            // Kahramana dönük dursun: görsel yatay aynalanır
             c.save()
             c.scale(-1f, 1f, x, y)
-            c.drawBitmap(b, null, dst, sprite)
+            c.drawBitmap(frame, null, dst, sprite)
             c.restore()
-        } else c.drawBitmap(b, null, dst, sprite)
+        } else c.drawBitmap(frame, null, dst, sprite)
     }
 
-    /** Kılıç izi ve vuruş kıvılcımları: her şeyin üstünde. */
+    /**
+     * Kahraman: duruma göre atlas ve kare seçilir, baktığı yön atlasın satırıdır.
+     * Piksel art ekran pikseline oturtulup tam [k] katıyla, yumuşatmadan çizilir.
+     */
+    private fun drawHero(c: Canvas) {
+        val h = world.hero
+        val atlas: Bitmap
+        var row = h.dir
+        val col: Int
+        when {
+            h.dead -> { atlas = heroDeath; row = 0; col = minOf(DEATH_FRAMES - 1, (h.deadTime / DEATH_FRAME).toInt()) }
+            h.attackTime < World.ATTACK_ANIM -> { atlas = heroAttack; col = minOf(ATTACK_FRAMES - 1, (h.attackTime / World.ATTACK_ANIM * ATTACK_FRAMES).toInt()) }
+            h.moving -> { atlas = heroWalk; col = (h.walkTime / WALK_FRAME).toInt() % WALK_FRAMES }
+            else -> { atlas = heroIdle; col = (world.time / IDLE_FRAME).toInt() % IDLE_FRAMES }
+        }
+        val x = h.x - left
+        val y = h.y - top
+
+        // Ayak altı gölgesi
+        if (!h.dead) {
+            fill.color = SHADOW
+            c.drawOval(x - 26f, y - 9f, x + 26f, y + 9f, fill)
+        }
+
+        pixel.colorFilter = if (h.hurtTime > 0f && !h.dead) hurtTint else null
+        // Hasardan sonraki korunma süresinde yanıp söner
+        pixel.alpha = if (!h.dead && h.invuln > 0f && h.hurtTime <= 0f && ((h.invuln * 14f).toInt() and 1) == 0) 120 else 255
+
+        src.set(col * HERO_CELL, row * HERO_CELL, (col + 1) * HERO_CELL, (row + 1) * HERO_CELL)
+        val px = Math.round(x * ws)
+        val py = Math.round(y * ws)
+        // Hücrede ayakların yeri (HERO_FOOT_X, HERO_FOOT_Y) kahramanın konumuna gelir
+        dstPx.set(px - HERO_FOOT_X * k, py - HERO_FOOT_Y * k, px + (HERO_CELL - HERO_FOOT_X) * k, py + (HERO_CELL - HERO_FOOT_Y) * k)
+        c.save()
+        c.scale(1f / ws, 1f / ws)
+        c.drawBitmap(atlas, src, dstPx, pixel)
+        c.restore()
+    }
+
+    /** Vuruş kıvılcımları: her şeyin üstünde. */
     private fun drawEffects(c: Canvas) {
         val w = world
-        val h = w.hero
         val l = left; val tp = top
-        if (!h.dead && h.attackTime < SLASH_LIFE) {
-            val p = h.attackTime / SLASH_LIFE
-            // Kahramanın gövdesinin önünde, vuruş yönüne dönük; ileri doğru hafifçe açılır
-            val cx = h.x - l + h.attackX * (70f + 30f * p)
-            val cy = h.y - tp - 34f + h.attackY * (70f + 30f * p)
-            val half = SLASH_SIZE / 2f
-            sprite.alpha = ((1f - p * p) * 255f).toInt()
-            c.save()
-            c.rotate(Math.toDegrees(atan2(h.attackY, h.attackX).toDouble()).toFloat(), cx, cy)
-            dst.set(cx - half, cy - half, cx + half, cy + half)
-            c.drawBitmap(slash, null, dst, sprite)
-            c.restore()
-        }
         for (i in 0 until World.MAX_SPARKS) {
             val age = w.sparkAge[i]
             if (age >= World.SPARK_LIFE) continue
@@ -564,8 +596,8 @@ class GameView(ctx: Context) : View(ctx) {
 
     private fun panel(c: Canvas, w: Float, h: Float, dim: Int = DIM): RectF {
         fill.color = dim
-        c.drawRect(0f, 0f, viewW, World.VIEW_H, fill)
-        val l = (viewW - w) / 2f; val t = (World.VIEW_H - h) / 2f
+        c.drawRect(0f, 0f, viewW, UI_H, fill)
+        val l = (viewW - w) / 2f; val t = (UI_H - h) / 2f
         fill.color = PANEL_SHADOW
         c.drawRoundRect(l, t + 24f, l + w, t + h + 24f, 32f, 32f, fill)
         rect.set(l, t, l + w, t + h)
@@ -717,10 +749,21 @@ class GameView(ctx: Context) : View(ctx) {
         const val STICK_TRAVEL = 100f
         /** Joystick'in tutulabildiği alan: taban yarıçapının katı. */
         const val STICK_REACH = 1.5f
-        const val WALK_FRAME = 0.16f
+        /** Arayüzün birim yüksekliği (tasarımdaki ekran). */
+        const val UI_H = 1080f
+
+        // Kahraman atlasları: hücre boyutu, ayakların hücredeki yeri (sanat pikseli) ve kare sayıları
+        const val HERO_CELL = 80
+        const val HERO_FOOT_X = 40
+        const val HERO_FOOT_Y = 62
+        const val IDLE_FRAMES = 4
+        const val WALK_FRAMES = 6
+        const val ATTACK_FRAMES = 6
+        const val DEATH_FRAMES = 7
+        const val IDLE_FRAME = 0.22f
+        const val WALK_FRAME = 0.1f
+        const val DEATH_FRAME = 0.12f
         const val ENEMY_FRAME = 0.2f
-        const val SLASH_SIZE = 150f
-        const val SLASH_LIFE = 0.18f
         /** Ölen canavarın solmaya başladığı kalan süre. */
         const val FADE_TIME = 0.35f
         /** Ekranın dışına taşan görseller için pay. */

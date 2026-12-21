@@ -1,7 +1,7 @@
-Dövüş başladı.
+Yeni kahraman: Sürgün Savaşçı (piksel art).
 
-- İskeletler ve goblinler ekranın dışından gelip kahramana saldırır; süre ilerledikçe çoğalırlar
-- Kahraman menzile giren canavara kendiliğinden kılıç savurur
-- Can çubuğu, süre ve öldürme sayısı; can bitince "Oyun bitti" ekranı ve Tekrar oyna
-- Joystick artık sabit: hep sol altta durur
-- Hız iyileştirmeleri: görseller ekrana göre bir kez ölçeklenir, oyun sırasında bellek ayrılmaz
+- Kahraman artık 8 yöne dönüyor: bekleme, yürüyüş, kılıç saldırısı ve ölüm animasyonları
+- Kılıç hasarı savurmanın ortasında, kılıç değdiği anda veriliyor
+- Hasar alınca kahraman kırmızıya dönüyor
+- Piksel art keskin dursun diye oyun ölçeği tam sayıya ayarlandı
+- Canavarlar, zemin ve arayüz henüz eski tarzda; sırayla yenilenecek

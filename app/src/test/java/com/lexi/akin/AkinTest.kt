@@ -13,6 +13,9 @@ import org.junit.Test
 import kotlin.math.hypot
 
 class AkinTest {
+    /** Savurmayı kılıcın değdiği ana kadar ilerletir. */
+    private fun swing(w: World) = repeat(12) { w.update(0.02f) }
+
     @Test fun kahramanJoystickYonundeYurur() {
         val w = World(1)
         w.moveX = 1f
@@ -88,7 +91,7 @@ class AkinTest {
         repeat(240) { w.update(1f / 60f) } // 4 saniye
         assertTrue(w.enemyCount in 1..6)
         // Hepsi ekranın dışında doğdu ve kahramana doğru yürüyor
-        val far = hypot(w.viewW, World.VIEW_H) / 2f + World.SPAWN_MARGIN
+        val far = hypot(w.viewW, w.viewH) / 2f + World.SPAWN_MARGIN
         for (i in 0 until w.enemyCount) {
             val d = hypot(w.ex[i] - w.hero.x, w.ey[i] - w.hero.y)
             assertTrue(d <= far + 1f)
@@ -107,7 +110,13 @@ class AkinTest {
         assertEquals(0, near)
         w.hero.cooldown = 0f
         w.update(0.001f)
+        // Kılıç savruldu ama henüz değmedi
+        assertEquals(0, w.kills)
+        assertTrue(w.hero.hitPending)
+        assertEquals(0, w.hero.dir)
+        swing(w)
         assertEquals(1, w.kills)
+        assertFalse(w.hero.hitPending)
         assertTrue(w.edying[0] > 0f)
         assertEquals(0f, w.edying[1], 0f)
         assertEquals(0f, w.edying[2], 0f)
@@ -123,12 +132,18 @@ class AkinTest {
     @Test fun goblinIkiVurustaOlurVeGeriSavrulur() {
         val w = World(1)
         w.addEnemy(World.GOBLIN, 100f, 0f)
+        w.hero.invuln = 1e9f
         w.hero.cooldown = 0f
+        val before = w.ex[0]
         w.update(0.001f)
+        // Değme anına kadar tek tek ilerlet: geri savrulma o karede olur
+        var guard = 0
+        while (w.hero.hitPending && guard++ < 100) { val x = w.ex[0]; w.update(0.01f); if (!w.hero.hitPending) assertTrue(w.ex[0] > x + World.KNOCKBACK - 5f) }
         assertEquals(0, w.kills)
-        assertTrue(w.ex[0] > 100f + World.KNOCKBACK - 2f)
+        assertEquals(4f, w.ehp[0], 0.001f)
+        assertTrue(before > 0f)
         w.hero.cooldown = 0f
-        w.update(0.001f)
+        swing(w)
         assertEquals(1, w.kills)
     }
 
@@ -150,6 +165,24 @@ class AkinTest {
         val t = w.time
         w.update(0.05f)
         assertEquals(t, w.time, 0f)
+    }
+
+    @Test fun sekizYon() {
+        assertEquals(0, World.dir8(1f, 0f))
+        assertEquals(1, World.dir8(1f, 1f))
+        assertEquals(2, World.dir8(0f, 1f))
+        assertEquals(3, World.dir8(-1f, 1f))
+        assertEquals(4, World.dir8(-1f, 0f))
+        assertEquals(5, World.dir8(-1f, -1f))
+        assertEquals(6, World.dir8(0f, -1f))
+        assertEquals(7, World.dir8(1f, -1f))
+        // Sınıra yakın açılar en yakın yöne yuvarlanır
+        assertEquals(0, World.dir8(1f, 0.3f))
+        assertEquals(4, World.dir8(-1f, -0.2f))
+        // Yürürken görsel yürüdüğü yöne döner
+        val w = World(1).apply { moveX = -1f; moveY = -1f }
+        w.update(0.016f)
+        assertEquals(5, w.hero.dir)
     }
 
     @Test fun canavarlarUstUsteBinmez() {
