@@ -94,6 +94,9 @@ class World(seed: Long = System.nanoTime()) {
     val eattack = FloatArray(MAX_ENEMIES)
     /** Bu karede yürüdü mü (duranlar adım atmasın). */
     val emove = BooleanArray(MAX_ENEMIES)
+    /** Yarasaların uçuş hızı (sürü düz bir hat boyunca geçer); diğer türlerde kullanılmaz. */
+    val evx = FloatArray(MAX_ENEMIES)
+    val evy = FloatArray(MAX_ENEMIES)
 
     // Düşman mermileri (ok, büyü): sabit dizi, ömrü biten yer yeniden kullanılır
     val shotX = FloatArray(MAX_SHOTS)
@@ -142,6 +145,8 @@ class World(seed: Long = System.nanoTime()) {
     private var flockTimer = FIRST_FLOCK
 
     private var spawnTimer = 1.5f
+    private var batTimer = FIRST_BATS
+    private var wolfTimer = FIRST_WOLVES
     /** Bir sonraki boss'un geleceği oyun süresi. */
     private var nextBoss = BOSS_EVERY
 
@@ -215,15 +220,34 @@ class World(seed: Long = System.nanoTime()) {
             val ghoulChance = ((time - 40f) / 120f).coerceIn(0f, 1f) * 0.2f
             val archerChance = ((time - 45f) / 120f).coerceIn(0f, 1f) * 0.12f
             val mageChance = ((time - 70f) / 150f).coerceIn(0f, 1f) * 0.08f
+            val giantChance = ((time - 60f) / 180f).coerceIn(0f, 1f) * 0.04f
             val r = rng.nextFloat()
             val type = when {
                 r < wraithChance -> WRAITH
                 r < wraithChance + ghoulChance -> GHOUL
                 r < wraithChance + ghoulChance + archerChance -> ARCHER
                 r < wraithChance + ghoulChance + archerChance + mageChance -> MAGE
+                r < wraithChance + ghoulChance + archerChance + mageChance + giantChance -> GIANT
                 else -> SKELETON
             }
             addEnemy(type, hero.x + cos(a) * dist, hero.y + sin(a) * dist)
+        }
+        // Leş kurtları sürü hâlinde, aynı yönden gelir
+        wolfTimer -= dt
+        if (wolfTimer <= 0f) {
+            wolfTimer = WOLVES_MIN + rng.nextFloat() * (WOLVES_MAX - WOLVES_MIN)
+            val dist = hypot(viewW, viewH) / 2f + SPAWN_MARGIN
+            val a = rng.nextFloat() * 2f * PI.toFloat()
+            repeat(3 + rng.nextInt(2)) { j ->
+                val b = a + (j - 1.5f) * 0.12f
+                addEnemy(WOLF, hero.x + cos(b) * (dist + j * 30f), hero.y + sin(b) * (dist + j * 30f))
+            }
+        }
+        // Yarasa sürüsü: pasiftir, ekranın bir yanından girip öbür yanından çıkar
+        batTimer -= dt
+        if (batTimer <= 0f) {
+            batTimer = BATS_MIN + rng.nextFloat() * (BATS_MAX - BATS_MIN)
+            addBats()
         }
         // Boss belirli aralıklarla tek başına gelir
         if (time >= nextBoss) {
@@ -231,6 +255,23 @@ class World(seed: Long = System.nanoTime()) {
             val dist = hypot(viewW, viewH) / 2f + SPAWN_MARGIN
             val a = rng.nextFloat() * 2f * PI.toFloat()
             addEnemy(BOSS, hero.x + cos(a) * dist, hero.y + sin(a) * dist)
+        }
+    }
+
+    /** Yarasa sürüsü: 8-12 yarasa, kahramanın yakınından geçen düz bir hat boyunca uçar. */
+    fun addBats() {
+        val a = rng.nextFloat() * 2f * PI.toFloat()
+        val dx = cos(a); val dy = sin(a)
+        val dist = hypot(viewW, viewH) / 2f + SPAWN_MARGIN
+        // Hattın kahramana en yakın noktası biraz yandan geçer
+        val off = (rng.nextFloat() - 0.5f) * 500f
+        val sx = hero.x - dx * dist - dy * off
+        val sy = hero.y - dy * dist + dx * off
+        repeat(8 + rng.nextInt(5)) {
+            val back = rng.nextFloat() * 320f
+            val side = (rng.nextFloat() - 0.5f) * 240f
+            val i = addEnemy(BAT, sx - dx * back - dy * side, sy - dy * back + dx * side)
+            if (i >= 0) { evx[i] = dx * TYPES[BAT].speed; evy[i] = dy * TYPES[BAT].speed }
         }
     }
 
@@ -246,6 +287,7 @@ class World(seed: Long = System.nanoTime()) {
         etimer[i] = TYPES[type].reload * (0.4f + 0.6f * rng.nextFloat())
         eattack[i] = NO_ATTACK
         emove[i] = false
+        evx[i] = 0f; evy[i] = 0f
         enemyCount++
         return i
     }
@@ -256,6 +298,7 @@ class World(seed: Long = System.nanoTime()) {
         ehp[i] = ehp[last]; etype[i] = etype[last]
         edying[i] = edying[last]; ephase[i] = ephase[last]
         etimer[i] = etimer[last]; eattack[i] = eattack[last]; emove[i] = emove[last]
+        evx[i] = evx[last]; evy[i] = evy[last]
         enemyCount = last
     }
 
@@ -277,6 +320,15 @@ class World(seed: Long = System.nanoTime()) {
             if (etimer[i] > 0f) etimer[i] -= dt
             emove[i] = false
 
+            // Yarasa pasiftir: kendi yolunda uçar, kimseye dokunmaz; uzaklaşınca kaybolur
+            if (type == BAT) {
+                ex[i] += evx[i] * dt
+                ey[i] += evy[i] * dt
+                emove[i] = true
+                if (d > hypot(viewW, viewH) + BAT_GONE) { removeEnemy(i); continue }
+                i++; continue
+            }
+
             // Saldırı animasyonu sürerken yerinde durur. Boss'un kılıcı inerken kahraman yakındaysa hasar verir;
             // okçu yayı bırakınca, büyücü asayı uzatınca mermi kahramanın o anki yerine doğru çıkar.
             val anim = ATTACK_TIME[type]
@@ -285,8 +337,8 @@ class World(seed: Long = System.nanoTime()) {
                 eattack[i] += dt
                 val hit = ATTACK_HIT[type]
                 if (before < hit && eattack[i] >= hit && !h.dead) {
-                    if (type == BOSS) {
-                        if (h.invuln <= 0f && d < touch + BOSS_REACH) hurtHero(t.damage)
+                    if (t.range <= 0f) {
+                        if (h.invuln <= 0f && d < touch + ATTACK_REACH[type]) hurtHero(t.damage)
                     } else if (d > 0.001f) {
                         shoot(type, ex[i], ey[i] - SHOT_HEIGHT, dx / d, dy / d, t.shotSpeed)
                     }
@@ -299,8 +351,16 @@ class World(seed: Long = System.nanoTime()) {
             val stop = if (t.range > 0f) t.range else touch * 0.85f
             if (d > stop && !h.dead && d > 0.001f) {
                 val step = min(t.speed * dt, d - stop)
-                ex[i] += dx / d * step
-                ey[i] += dy / d * step
+                var mx = dx / d; var my = dy / d
+                if (type == WOLF && d > WOLF_CLOSE) {
+                    // Kurt dümdüz gelmez: yarısı soldan, yarısı sağdan dolanarak yaklaşır
+                    val side = if (ephase[i] < 0.5f) WOLF_FLANK else -WOLF_FLANK
+                    val fx = mx - my * side; val fy = my + mx * side
+                    val fl = sqrt(fx * fx + fy * fy)
+                    mx = fx / fl; my = fy / fl
+                }
+                ex[i] += mx * step
+                ey[i] += my * step
                 emove[i] = true
                 // Hayalet her şeyin içinden geçer; diğerleri gövdelerin ve kayaların çevresinden dolanır
                 if (type != WRAITH) {
@@ -313,9 +373,10 @@ class World(seed: Long = System.nanoTime()) {
                     etimer[i] = t.reload
                     eattack[i] = 0f
                 }
-                type == BOSS -> if (d < touch + BOSS_REACH * 0.5f && etimer[i] <= 0f) {
+                anim > 0f -> if (d < touch + ATTACK_REACH[type] * 0.5f && etimer[i] <= 0f) {
+                    // Savurarak vuranlar (boss, dev, kurt): animasyon başlar, hasar vuruş anında verilir
                     eattack[i] = 0f
-                    etimer[i] = BOSS_ATTACK_INTERVAL
+                    etimer[i] = ATTACK_EVERY[type]
                 }
                 else -> if (d < touch && h.invuln <= 0f) hurtHero(t.damage)
             }
@@ -328,10 +389,11 @@ class World(seed: Long = System.nanoTime()) {
     private fun separate() {
         val n = enemyCount
         for (i in 0 until n) {
-            if (edying[i] > 0f) continue
+            if (edying[i] > 0f || etype[i] == BAT) continue
             val ri = TYPES[etype[i]].radius
             for (j in i + 1 until n) {
                 if (edying[j] > 0f) continue
+                if (etype[j] == BAT) continue
                 val minD = ri + TYPES[etype[j]].radius
                 val dx = ex[j] - ex[i]
                 if (dx > minD || dx < -minD) continue
@@ -390,6 +452,11 @@ class World(seed: Long = System.nanoTime()) {
             repeat(BOSS_SOULS) { addLoot(SOUL, ex[i] + (rng.nextFloat() - 0.5f) * 180f, ey[i] + (rng.nextFloat() - 0.5f) * 120f) }
             repeat(BOSS_COINS) { addLoot(COIN, ex[i] + (rng.nextFloat() - 0.5f) * 180f, ey[i] + (rng.nextFloat() - 0.5f) * 120f) }
             addLoot(POTION, ex[i], ey[i])
+            return
+        }
+        if (etype[i] == GIANT) {
+            repeat(GIANT_SOULS) { addLoot(SOUL, ex[i] + (rng.nextFloat() - 0.5f) * 120f, ey[i] + (rng.nextFloat() - 0.5f) * 80f) }
+            repeat(GIANT_COINS) { addLoot(COIN, ex[i] + (rng.nextFloat() - 0.5f) * 120f, ey[i] + (rng.nextFloat() - 0.5f) * 80f) }
             return
         }
         addLoot(SOUL, ex[i], ey[i])
@@ -552,8 +619,8 @@ class World(seed: Long = System.nanoTime()) {
                 edying[i] = DYING_TIME
                 kills++
                 dropLoot(i)
-            } else if (d > 0.001f && etype[i] != BOSS) {
-                // Ölmeyen geri savrulur (boss yerinden oynamaz)
+            } else if (d > 0.001f && etype[i] != BOSS && etype[i] != GIANT) {
+                // Ölmeyen geri savrulur (boss ve dev yerinden oynamaz)
                 ex[i] += dx / d * KNOCKBACK
                 ey[i] += dy / d * KNOCKBACK
             }
@@ -638,6 +705,21 @@ class World(seed: Long = System.nanoTime()) {
         /** Sürünün ekranın dışında başladığı pay. */
         const val FLOCK_MARGIN = 200f
 
+        const val GIANT_SOULS = 5
+        const val GIANT_COINS = 2
+        /** İlk yarasa sürüsünün ve ilk kurt sürüsünün geldiği an; sonrakilerin aralığı (saniye). */
+        const val FIRST_BATS = 14f
+        const val BATS_MIN = 28f
+        const val BATS_MAX = 48f
+        const val FIRST_WOLVES = 35f
+        const val WOLVES_MIN = 20f
+        const val WOLVES_MAX = 34f
+        /** Yarasa, ekranın köşegeninden bu kadar daha uzaklaşınca kaybolur. */
+        const val BAT_GONE = 500f
+        /** Kurdun dolanma eğimi ve dolanmayı bırakıp dümdüz saldırdığı uzaklık. */
+        const val WOLF_FLANK = 0.9f
+        const val WOLF_CLOSE = 170f
+
         /** Saldırı yok: [eattack] bu değerdeyken hiçbir türün animasyonu oynamaz. */
         const val NO_ATTACK = 100f
         /** Okçu ve büyücünün atış animasyonu (9 kare) ve merminin çıktığı an. */
@@ -675,9 +757,15 @@ class World(seed: Long = System.nanoTime()) {
         const val ARCHER = 3
         const val MAGE = 4
         const val BOSS = 5
+        const val BAT = 6
+        const val WOLF = 7
+        const val GIANT = 8
         /** Saldırı animasyonunun süresi ve vuruşun/atışın anı, türe göre (0 = animasyonsuz, değerek vurur). */
-        val ATTACK_TIME = floatArrayOf(0f, 0f, 0f, SHOT_ANIM, SHOT_ANIM, BOSS_ATTACK_ANIM)
-        val ATTACK_HIT = floatArrayOf(0f, 0f, 0f, SHOT_RELEASE, SHOT_RELEASE, BOSS_HIT_DELAY)
+        val ATTACK_TIME = floatArrayOf(0f, 0f, 0f, SHOT_ANIM, SHOT_ANIM, BOSS_ATTACK_ANIM, 0f, 0.45f, 0.9f)
+        val ATTACK_HIT = floatArrayOf(0f, 0f, 0f, SHOT_RELEASE, SHOT_RELEASE, BOSS_HIT_DELAY, 0f, 0.22f, 0.55f)
+        /** Savurarak vuranların uzanma mesafesi (gövdenin ötesine) ve iki vuruş arasındaki süre. */
+        val ATTACK_REACH = floatArrayOf(0f, 0f, 0f, 0f, 0f, BOSS_REACH, 0f, 22f, 50f)
+        val ATTACK_EVERY = floatArrayOf(0f, 0f, 0f, 0f, 0f, BOSS_ATTACK_INTERVAL, 0f, 0.95f, 2.1f)
         val TYPES = arrayOf(
             EnemyType(speed = 150f, hp = 10f, damage = 8f, radius = 22f),   // iskelet: zayıf, kalabalık
             EnemyType(speed = 95f, hp = 30f, damage = 14f, radius = 28f),   // hortlak: yavaş, dayanıklı, üç vuruşta ölür
@@ -685,6 +773,9 @@ class World(seed: Long = System.nanoTime()) {
             EnemyType(speed = 140f, hp = 10f, damage = 7f, radius = 22f, range = 400f, reload = 2.2f, shotSpeed = 520f),  // okçu: uzaktan ok atar
             EnemyType(speed = 105f, hp = 20f, damage = 12f, radius = 22f, range = 430f, reload = 3.2f, shotSpeed = 300f), // büyücü: yavaş ama sert büyü
             EnemyType(speed = 115f, hp = 300f, damage = 25f, radius = 44f), // Ölüm Şövalyesi (boss): ağır savurma
+            EnemyType(speed = 300f, hp = 10f, damage = 0f, radius = 16f),   // yarasa: pasif, sürüyle geçer, tek vuruşta ölür
+            EnemyType(speed = 265f, hp = 20f, damage = 9f, radius = 20f),   // leş kurdu: sürüyle gelir, hızlı, dolanarak saldırır
+            EnemyType(speed = 80f, hp = 120f, damage = 22f, radius = 36f),  // mezar devi: yavaş, çok canlı, ağır yumruk
         )
     }
 }

@@ -141,12 +141,16 @@ class GameView(ctx: Context) : View(ctx) {
         enemyWalk = arrayOf(
             raw(R.drawable.skeleton_walk), raw(R.drawable.ghoul_walk), raw(R.drawable.wraith_walk),
             raw(R.drawable.archer_walk), raw(R.drawable.mage_walk), raw(R.drawable.boss_walk),
+            // Yarasanın atlası yok: kanat çırpma şeridi (drawStrip ile çizilir)
+            raw(R.drawable.px_bat), raw(R.drawable.wolf_walk), raw(R.drawable.giant_walk),
         )
         enemyDeath = arrayOf(
             raw(R.drawable.skeleton_death), raw(R.drawable.ghoul_death), null,
             raw(R.drawable.archer_death), raw(R.drawable.mage_death), raw(R.drawable.boss_death),
+            null, raw(R.drawable.wolf_death), raw(R.drawable.giant_death),
         )
-        enemyAttack = arrayOf(null, null, null, raw(R.drawable.archer_attack), raw(R.drawable.mage_attack), raw(R.drawable.boss_attack))
+        enemyAttack = arrayOf(null, null, null, raw(R.drawable.archer_attack), raw(R.drawable.mage_attack), raw(R.drawable.boss_attack),
+            null, raw(R.drawable.wolf_attack), raw(R.drawable.giant_attack))
         soul = raw(R.drawable.px_soul)
         coin = raw(R.drawable.px_coin)
         coinSmall = raw(R.drawable.px_coin_small)
@@ -430,7 +434,11 @@ class GameView(ctx: Context) : View(ctx) {
             if (death != null) {
                 // Düşme karelerini oynat, son karede kal, sonunda sol
                 pixel.alpha = (d / FADE_TIME * 255f).toInt().coerceIn(0, 255)
-                drawCell(c, death, minOf(DEATH_FRAMES - 1, (elapsed / ENEMY_DEATH_FRAME).toInt()), 0, x, y, ENEMY_CELL[type], ENEMY_FOOT_Y[type])
+                drawCell(c, death, minOf(ENEMY_DEATH_FRAMES[type] - 1, (elapsed / ENEMY_DEATH_FRAME).toInt()), 0, x, y, ENEMY_CELL[type], ENEMY_FOOT_Y[type])
+            } else if (type == World.BAT) {
+                // Yarasa: düşerek kaybolur
+                pixel.alpha = (d / World.DYING_TIME * 255f).toInt().coerceIn(0, 255)
+                drawStrip(c, enemyWalk[type], BAT_FRAMES, 0, x, y, maxOf(0, BAT_LIFT - (elapsed * 60f).toInt()), false)
             } else {
                 // Hayalet: yükselerek kaybolur
                 pixel.alpha = (d / World.DYING_TIME * 255f).toInt().coerceIn(0, 255)
@@ -628,6 +636,12 @@ class GameView(ctx: Context) : View(ctx) {
         c.drawOval(x - r, y - r * 0.36f, x + r, y + r * 0.36f, fill)
         pixel.colorFilter = null
         pixel.alpha = 255
+        if (type == World.BAT) {
+            // Yarasa yerden yukarıda kanat çırpar (gölgesi yerde)
+            val f = ((w.time / ENEMY_FRAME[type] + w.ephase[i] * BAT_FRAMES).toInt()) % BAT_FRAMES
+            drawStrip(c, enemyWalk[type], BAT_FRAMES, f, x, y, BAT_LIFT, false)
+            return
+        }
         val anim = World.ATTACK_TIME[type]
         if (anim > 0f && w.eattack[i] < anim) {
             val frames = ENEMY_ATTACK_FRAMES[type]
@@ -639,13 +653,15 @@ class GameView(ctx: Context) : View(ctx) {
             val col = if (w.emove[i] || type == World.WRAITH) ((w.time / ENEMY_FRAME[type] + w.ephase[i] * n).toInt()) % n else 0
             drawCell(c, enemyWalk[type], col, row, x, y, ENEMY_CELL[type], ENEMY_FOOT_Y[type])
         }
-        if (type == World.BOSS) {
-            // Boss'un can çubuğu, başının üstünde
+        if (type == World.BOSS || type == World.GIANT) {
+            // Boss'un ve devin can çubuğu, başının üstünde
             val frac = (w.ehp[i] / World.TYPES[type].hp).coerceIn(0f, 1f)
+            val by = if (type == World.BOSS) 232f else 176f
+            val hw = if (type == World.BOSS) 62f else 46f
             fill.color = INK
-            c.drawRect(x - 62f, y - 232f, x + 62f, y - 218f, fill)
+            c.drawRect(x - hw, y - by, x + hw, y - by + 14f, fill)
             fill.color = HP_RED
-            c.drawRect(x - 59f, y - 229f, x - 59f + 118f * frac, y - 221f, fill)
+            c.drawRect(x - hw + 3f, y - by + 3f, x - hw + 3f + (hw * 2f - 6f) * frac, y - by + 11f, fill)
         }
     }
 
@@ -1053,12 +1069,17 @@ class GameView(ctx: Context) : View(ctx) {
         const val GROUND_PX = 32
         const val ENEMY_DEATH_FRAME = 0.08f
         /** Canavarın yürüyüş karesi sayısı, kare süresi, atlas hücresi ve ayak satırı; türe göre (World'deki sırayla). */
-        val ENEMY_FRAMES = intArrayOf(6, 8, 6, 6, 6, 6)
-        val ENEMY_FRAME = floatArrayOf(0.11f, 0.14f, 0.13f, 0.11f, 0.14f, 0.15f)
-        val ENEMY_CELL = intArrayOf(80, 80, 80, 80, 80, 144)
-        val ENEMY_FOOT_Y = intArrayOf(62, 62, 62, 62, 62, 118)
+        val ENEMY_FRAMES = intArrayOf(6, 8, 6, 6, 6, 6, 4, 6, 8)
+        val ENEMY_FRAME = floatArrayOf(0.11f, 0.14f, 0.13f, 0.11f, 0.14f, 0.15f, 0.07f, 0.07f, 0.15f)
+        val ENEMY_CELL = intArrayOf(80, 80, 80, 80, 80, 144, 0, 80, 100)
+        val ENEMY_FOOT_Y = intArrayOf(62, 62, 62, 62, 62, 118, 0, 64, 85)
         /** Saldırı atlasındaki kare sayısı, türe göre (yakın dövüşçülerin yok). */
-        val ENEMY_ATTACK_FRAMES = intArrayOf(0, 0, 0, 9, 9, 8)
+        val ENEMY_ATTACK_FRAMES = intArrayOf(0, 0, 0, 9, 9, 8, 0, 9, 9)
+        /** Ölüm atlasındaki kare sayısı, türe göre (hayaletin ve yarasanın yok). */
+        val ENEMY_DEATH_FRAMES = intArrayOf(7, 7, 0, 7, 7, 7, 0, 9, 9)
+        const val BAT_FRAMES = 4
+        /** Yarasanın yerden yüksekliği (sanat pikseli). */
+        const val BAT_LIFT = 22
         const val SOUL_FRAMES = 4
         const val CROW_FRAMES = 8
         const val DEER_FRAMES = 6

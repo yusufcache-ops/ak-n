@@ -26,12 +26,13 @@ def atlas(kaynak, ad, yonler, CELL=CELL):
     out.save(os.path.join(CIKTI, ad + '.png'))
     print(ad, out.size, n, 'kare x', len(rows), 'yön')
 
-def atlas4(kaynak, ad, CELL=CELL):
+def atlas4(kaynak, ad, CELL=CELL, atla=0):
     """Canavarlar için 4 yön: satırlar doğu, güney, batı, kuzey. Batı, doğunun yatay aynasıdır."""
     src = os.path.join(KOK, 'tasarim', 'pixellab', kaynak)
     def kareler(d):
         fs = sorted(os.listdir(os.path.join(src, d)), key=lambda s: int(s[:-4]))
-        return [Image.open(os.path.join(src, d, f)).convert('RGBA') for f in fs]
+        # atla: baştaki duruş karesi (döngüye girmesin diye) atlanır
+        return [Image.open(os.path.join(src, d, f)).convert('RGBA') for f in fs][atla:]
     east = kareler('east')
     rows = [east, kareler('south'), [im.transpose(Image.FLIP_LEFT_RIGHT) for im in east], kareler('north')]
     n = max(len(r) for r in rows)
@@ -63,3 +64,10 @@ atlas4('boss/saldiri', 'boss_attack', 144)
 atlas('boss/olum', 'boss_death', ['south'], 144)
 atlas4('archer/atis', 'archer_attack')
 atlas4('mage/atis', 'mage_attack')
+atlas4('wolf/kosu', 'wolf_walk')
+atlas4('wolf/isirma', 'wolf_attack')
+atlas('wolf/olum', 'wolf_death', ['south'])
+# Mezar Devi 72 piksellik karakterdir: hücresi 100 piksel
+atlas4('giant/yuruyus', 'giant_walk', 100, atla=1)
+atlas4('giant/yumruk', 'giant_attack', 100)
+atlas('giant/olum', 'giant_death', ['south'], 100)

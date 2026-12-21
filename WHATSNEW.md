@@ -1,5 +1,5 @@
-Sol üstte yeni gösterge.
+Üç yeni yaratık.
 
-- Altın halkalı yuvarlak portre; can ve ruh çubukları ondan sağa uzanıyor (ok uçlu, altın çerçeveli)
-- Dolgular yeniden tasarlandı: üstte ışık, altta gölge, bölme çizgileri, ucunda parlak çizgi
-- Can değeri ve seviye çubukların sağ ucunda yazıyor
+- Yarasa sürüsü (küçük, pasif): arada bir 8-12 yarasa ekrandan geçer; saldırmaz, vurulursa tek vuruşta ölür ve ruh bırakır
+- Leş kurdu (alçak, hızlı): 3-4'lü sürüyle gelir, yanlardan dolanarak yaklaşıp ısırır
+- Mezar devi (iri): yavaş ve çok canlı, iki yumruğuyla ağır vurur; can çubuğu vardır, bol ruh ve sikke bırakır

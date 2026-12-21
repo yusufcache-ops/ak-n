@@ -470,4 +470,61 @@ class AkinTest {
         }
         assertTrue(crossed)
     }
+
+    @Test fun yarasalarPasifGecerVurulursaRuhBirakir() {
+        val w = World(8)
+        w.hero.cooldown = 1e9f
+        w.addBats()
+        val n = (0 until w.enemyCount).count { w.etype[it] == World.BAT }
+        assertTrue("yarasa $n", n in 8..12)
+        // Kahramanın üstünden geçseler de hasar vermezler
+        for (i in 0 until w.enemyCount) { w.ex[i] = -40f + i * 6f; w.ey[i] = 0f; w.evx[i] = 300f; w.evy[i] = 0f }
+        repeat(20) { w.update(1f / 60f) }
+        assertEquals(World.HERO_HP, w.hero.hp, 0f)
+        // Kılıç değerse tek vuruşta ölür ve ruh bırakır
+        w.hero.cooldown = 0f
+        repeat(15) { w.update(1f / 60f) }
+        assertTrue(w.kills > 0)
+        assertTrue(w.xp > 0 || (0 until World.MAX_LOOT).any { w.lootLive[it] && w.lootKind[it] == World.SOUL })
+        // Kalanlar uçup gider ve kaybolur
+        w.hero.cooldown = 1e9f
+        repeat(60 * 14) { w.update(1f / 60f) }
+        assertEquals(0, (0 until w.enemyCount).count { w.etype[it] == World.BAT && w.edying[it] <= 0f && kotlin.math.abs(w.ex[it] - w.hero.x) < 3000f && w.evx[it] == 300f })
+    }
+
+    @Test fun kurtDolanarakGelirIsirir() {
+        val w = World(9)
+        w.hero.cooldown = 1e9f
+        w.addEnemy(World.WOLF, 700f, 0f)
+        w.ephase[0] = 0.2f
+        var maxSide = 0f
+        repeat(150) { w.update(1f / 60f); maxSide = maxOf(maxSide, kotlin.math.abs(w.ey[0])) }
+        // Dümdüz gelmedi: yoldan belirgin biçimde saptı
+        assertTrue("sapma $maxSide", maxSide > 80f)
+        repeat(200) { w.update(1f / 60f) }
+        assertTrue("can ${w.hero.hp}", w.hero.hp < World.HERO_HP)
+    }
+
+    @Test fun devAgirVururGeriSavrulmazBolGanimetBirakir() {
+        val w = World(10)
+        w.hero.invuln = 1e9f
+        w.addEnemy(World.GIANT, 50f, 0f)
+        val x0 = w.ex[0]
+        w.hero.cooldown = 0f
+        repeat(30) { w.update(1f / 60f) }
+        assertTrue(w.ehp[0] < World.TYPES[World.GIANT].hp)
+        assertEquals(x0, w.ex[0], 0.001f)
+        w.ehp[0] = 5f
+        w.hero.x = -2000f   // ganimet toplanmasın diye vuruştan hemen sonra uzaklaş
+        w.hero.x = 0f
+        repeat(60) { w.update(1f / 60f); if (w.kills > 0 && w.hero.x == 0f) { w.hero.x = -3000f; w.camX = -3000f } }
+        assertEquals(1, w.kills)
+        assertEquals(World.GIANT_SOULS, w.xp + (0 until World.MAX_LOOT).count { w.lootLive[it] && w.lootKind[it] == World.SOUL } + (w.level - 1) * 100)
+        // Yumruğu ağırdır
+        val v = World(11)
+        v.hero.cooldown = 1e9f
+        v.addEnemy(World.GIANT, 60f, 0f)
+        repeat(70) { v.update(1f / 60f) }
+        assertEquals(World.HERO_HP - World.TYPES[World.GIANT].damage, v.hero.hp, 0f)
+    }
 }
