@@ -5,7 +5,7 @@ plugins {
 
 // GitHub Actions her derlemede sürüm numarasını artırır (çalıştırma numarası). Yerelde 1.
 val buildNumber = (System.getenv("AKIN_BUILD") ?: "1").toInt()
-val updateRepo = (project.findProperty("akin.updateRepo") as String?) ?: "yusufcache-ops/akin"
+val updateRepo = (project.findProperty("akin.updateRepo") as String?) ?: "yusufcache-ops/ak-n"
 
 android {
     namespace = "com.lexi.akin"
