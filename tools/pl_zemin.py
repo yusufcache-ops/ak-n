@@ -2,16 +2,21 @@
 - ground.png: PixelLab Wang setindeki 16 karo, köşe koduna göre yan yana dizilir.
   Kod = KB*8 + KD*4 + GB*2 + GD (köşe çimense 1, topraksa 0); karo x = kod * 32. Sonuna aynalı çeşitler eklenir.
 - prop_<ad>.png: nesnenin boş kenarları kırpılır (alt kenar nesnenin tabanı olur).
-Kullanım: python3 tools/pl_zemin.py   (depo kökünden)"""
-import json, os
+  tasarim/pixellab/ruzgar/<ad>/ klasörü varsa (rüzgârda sallanma kareleri) görsel, kareleri yan yana dizili bir şerit olur:
+  bütün kareler aynı kutuyla kırpılır, kare sayısı RUZGAR_KARE'dir.
+Kullanım: python3 tools/pl_zemin.py [zemin]   (depo kökünden; zemin = tasarim/pixellab/zemin altındaki klasör)"""
+import json, os, sys
 from PIL import Image
 
 KOK = os.path.join(os.path.dirname(__file__), '..')
 SRC = os.path.join(KOK, 'tasarim', 'pixellab')
 CIKTI = os.path.join(KOK, 'app', 'src', 'main', 'res', 'drawable-nodpi')
 
-meta = json.load(open(os.path.join(SRC, 'zemin', 'meta.json'), encoding='utf-8'))
-sheet = Image.open(os.path.join(SRC, 'zemin', 'sheet.png')).convert('RGBA')
+# Oyunda kullanılan zemin seti (adaylar yan klasörlerde durur)
+ZEMIN = sys.argv[1] if len(sys.argv) > 1 else 'eski'
+RUZGAR_KARE = 8
+meta = json.load(open(os.path.join(SRC, 'zemin', ZEMIN, 'meta.json'), encoding='utf-8'))
+sheet = Image.open(os.path.join(SRC, 'zemin', ZEMIN, 'sheet.png')).convert('RGBA')
 T = meta['tile_size']['width']
 out = Image.new('RGBA', (T * 16, T), (0, 0, 0, 0))
 seen = set()
@@ -36,7 +41,21 @@ out.save(os.path.join(CIKTI, 'ground.png'))
 print('ground', out.size)
 
 for f in sorted(os.listdir(os.path.join(SRC, 'nesne'))):
-    im = Image.open(os.path.join(SRC, 'nesne', f)).convert('RGBA')
-    im = im.crop(im.getbbox())
+    ad = f[:-4]
+    wind = os.path.join(SRC, 'ruzgar', ad)
+    if os.path.isdir(wind):
+        frames = [Image.open(os.path.join(wind, '%d.png' % i)).convert('RGBA') for i in range(RUZGAR_KARE)]
+        box = None
+        for im in frames:
+            b = im.getbbox()
+            box = b if box is None else (min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3]))
+        w = box[2] - box[0]; h = box[3] - box[1]
+        im = Image.new('RGBA', (w * RUZGAR_KARE, h), (0, 0, 0, 0))
+        for i, fr in enumerate(frames):
+            im.paste(fr.crop(box), (i * w, 0))
+        print('prop_' + ad, (w, h), 'x', RUZGAR_KARE, 'kare')
+    else:
+        im = Image.open(os.path.join(SRC, 'nesne', f)).convert('RGBA')
+        im = im.crop(im.getbbox())
+        print('prop_' + ad, im.size)
     im.save(os.path.join(CIKTI, 'prop_' + f))
-    print('prop_' + f[:-4], im.size)

@@ -11,7 +11,7 @@ YONLER = ['east', 'south-east', 'south', 'south-west', 'west', 'north-west', 'no
 KOK = os.path.join(os.path.dirname(__file__), '..')
 CIKTI = os.path.join(KOK, 'app', 'src', 'main', 'res', 'drawable-nodpi')
 
-def atlas(kaynak, ad, yonler):
+def atlas(kaynak, ad, yonler, CELL=CELL):
     src = os.path.join(KOK, 'tasarim', 'pixellab', kaynak)
     rows = []
     for d in yonler:
@@ -26,7 +26,7 @@ def atlas(kaynak, ad, yonler):
     out.save(os.path.join(CIKTI, ad + '.png'))
     print(ad, out.size, n, 'kare x', len(rows), 'yön')
 
-def atlas4(kaynak, ad):
+def atlas4(kaynak, ad, CELL=CELL):
     """Canavarlar için 4 yön: satırlar doğu, güney, batı, kuzey. Batı, doğunun yatay aynasıdır."""
     src = os.path.join(KOK, 'tasarim', 'pixellab', kaynak)
     def kareler(d):
@@ -53,3 +53,11 @@ atlas('skeleton/olum', 'skeleton_death', ['south'])
 atlas4('ghoul/yuruyus', 'ghoul_walk')
 atlas('ghoul/olum', 'ghoul_death', ['south'])
 atlas4('wraith/suzulme', 'wraith_walk')
+atlas4('archer/yuruyus', 'archer_walk')
+atlas('archer/olum', 'archer_death', ['south'])
+atlas4('mage/yuruyus', 'mage_walk')
+atlas('mage/olum', 'mage_death', ['south'])
+# Ölüm Şövalyesi 96 piksellik karakterdir: hücresi 144 piksel
+atlas4('boss/yuruyus', 'boss_walk', 144)
+atlas4('boss/saldiri', 'boss_attack', 144)
+atlas('boss/olum', 'boss_death', ['south'], 144)

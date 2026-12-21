@@ -21,10 +21,8 @@ import com.lexi.akin.game.World
 import com.lexi.akin.update.UpdateState
 import com.lexi.akin.update.Updater
 import kotlin.math.ceil
-import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.floor
-import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlin.math.hypot
 
 /**
@@ -82,6 +80,7 @@ class GameView(ctx: Context) : View(ctx) {
     /** Zemin atlası: 16 karo yan yana, sırası Terrain.groundCode. */
     private lateinit var ground: Bitmap
     // Süs, ağaç ve küçük bitki görselleri, Terrain'deki kod sırasıyla. Tabanı görselin alt kenarıdır.
+    // Rüzgârda sallananlar (ağaçlar, çalı, ot, çiçekler) WIND_FRAMES karelik yatay şerittir.
     private lateinit var props: Array<Bitmap?>
     private lateinit var trees: Array<Bitmap>
     private lateinit var decals: Array<Bitmap?>
@@ -92,9 +91,13 @@ class GameView(ctx: Context) : View(ctx) {
     private lateinit var heroDeath: Bitmap
     private lateinit var spark: Bitmap
     private lateinit var skull: Bitmap
-    // Canavarlar (PixelLab): yürüyüş atlası satır = yön (World.dir4 sırası); ölüm atlası tek satır (hayaletin yok, solarak kaybolur)
+    // Canavarlar (PixelLab), World'deki tür sırasıyla: yürüyüş atlası satır = yön (World.dir4 sırası);
+    // ölüm atlası tek satır (hayaletin yok, solarak kaybolur)
     private lateinit var enemyWalk: Array<Bitmap>
     private lateinit var enemyDeath: Array<Bitmap?>
+    private lateinit var bossAttack: Bitmap
+    private lateinit var shotArrow: Bitmap
+    private lateinit var shotBolt: Bitmap
 
     private fun raw(id: Int): Bitmap =
         BitmapFactory.decodeResource(resources, id, BitmapFactory.Options().apply { inScaled = false })
@@ -130,8 +133,17 @@ class GameView(ctx: Context) : View(ctx) {
         heroDeath = raw(R.drawable.hero_death)
         spark = bmp(R.drawable.fx_hit_spark, 96f)
         skull = bmp(R.drawable.ui_skull, 56f, us)
-        enemyWalk = arrayOf(raw(R.drawable.skeleton_walk), raw(R.drawable.ghoul_walk), raw(R.drawable.wraith_walk))
-        enemyDeath = arrayOf(raw(R.drawable.skeleton_death), raw(R.drawable.ghoul_death), null)
+        enemyWalk = arrayOf(
+            raw(R.drawable.skeleton_walk), raw(R.drawable.ghoul_walk), raw(R.drawable.wraith_walk),
+            raw(R.drawable.archer_walk), raw(R.drawable.mage_walk), raw(R.drawable.boss_walk),
+        )
+        enemyDeath = arrayOf(
+            raw(R.drawable.skeleton_death), raw(R.drawable.ghoul_death), null,
+            raw(R.drawable.archer_death), raw(R.drawable.mage_death), raw(R.drawable.boss_death),
+        )
+        bossAttack = raw(R.drawable.boss_attack)
+        shotArrow = raw(R.drawable.prop_shot_arrow)
+        shotBolt = raw(R.drawable.prop_shot_bolt)
     }
 
     // Cinzel değişken yazı tipidir: kullanılan iki kalınlık bir kez hazırlanır
@@ -386,7 +398,7 @@ class GameView(ctx: Context) : View(ctx) {
             val kind = Terrain.decal(ix, iy, groundCodes[(iy - iy0) * cols + ix - ix0])
             if (kind == 0) continue
             val wx = Terrain.decalX(ix, iy); val wy = Terrain.decalY(ix, iy)
-            drawSway(c, decals[kind]!!, Math.round((wx - left) * ws), Math.round((wy - top) * ws), if (kind == Terrain.MUSHROOM) 0f else 1.2f, wx, wy)
+            drawWind(c, decals[kind]!!, if (kind == Terrain.MUSHROOM) 1 else WIND_FRAMES, Math.round((wx - left) * ws), Math.round((wy - top) * ws), wx, wy)
         }
     }
 
@@ -406,11 +418,11 @@ class GameView(ctx: Context) : View(ctx) {
             if (death != null) {
                 // Düşme karelerini oynat, son karede kal, sonunda sol
                 pixel.alpha = (d / FADE_TIME * 255f).toInt().coerceIn(0, 255)
-                drawCell(c, death, minOf(DEATH_FRAMES - 1, (elapsed / ENEMY_DEATH_FRAME).toInt()), 0, x, y)
+                drawCell(c, death, minOf(DEATH_FRAMES - 1, (elapsed / ENEMY_DEATH_FRAME).toInt()), 0, x, y, ENEMY_CELL[type], ENEMY_FOOT_Y[type])
             } else {
                 // Hayalet: yükselerek kaybolur
                 pixel.alpha = (d / World.DYING_TIME * 255f).toInt().coerceIn(0, 255)
-                drawCell(c, enemyWalk[type], 0, 1, x, y - elapsed * 60f)
+                drawCell(c, enemyWalk[type], 0, 1, x, y - elapsed * 60f, CELL, FOOT_Y)
             }
         }
         pixel.alpha = 255
@@ -486,13 +498,13 @@ class GameView(ctx: Context) : View(ctx) {
     private fun drawProp(c: Canvas, q: Int) {
         val kind = propKind[q]
         val b: Bitmap
-        val sway: Float
+        val frames: Int
         if (kind >= TREE_KIND) {
             b = trees[kind - TREE_KIND]
-            sway = if (kind - TREE_KIND == Terrain.DEAD) 1f else 2.4f
+            frames = WIND_FRAMES
         } else {
             b = props[kind]!!
-            sway = if (kind == Terrain.BUSH) 1.2f else 0f
+            frames = if (kind == Terrain.BUSH) WIND_FRAMES else 1
         }
         val px = Math.round((propX[q] - left) * ws)
         val py = Math.round((propY[q] - top) * ws)
@@ -501,49 +513,31 @@ class GameView(ctx: Context) : View(ctx) {
         if (kind >= TREE_KIND) {
             // Kahraman ağacın arkasında kalıyorsa ağaç saydamlaşır: kahraman hep görünsün
             val h = world.hero
+            val bw = b.width / frames
             val dx = h.x - propX[q]; val dy = propY[q] - h.y
-            if (dy > 0f && dy < b.height * 2f + 30f && dx > -b.width - 20f && dx < b.width + 20f) pixel.alpha = 105
+            if (dy > 0f && dy < b.height * 2f + 30f && dx > -bw - 20f && dx < bw + 20f) pixel.alpha = 105
         }
         c.save()
         c.scale(1f / ws, 1f / ws)
-        drawSway(c, b, px, py, sway, propX[q], propY[q])
+        drawWind(c, b, frames, px, py, propX[q], propY[q])
         c.restore()
         pixel.alpha = 255
     }
 
     /**
-     * Görseli ekran pikseli (px, py) tabanına oturtup rüzgârda sallanır gibi çizer: taban sabit kalır, yukarı çıktıkça
-     * satırlar tam sanat pikseli kadar yana kayar (piksel art bozulmaz). [amp] tepedeki en büyük kayma (sanat pikseli),
-     * 0 ise düz çizilir. Dalga dünyadaki konuma göre ilerler: rüzgâr araziyi süpürür gibi görünür.
+     * Görseli ekran pikseli (px, py) tabanına oturtup çizer. [frames] > 1 ise görsel rüzgârda sallanma karelerinin
+     * şerididir (PixelLab'de çizilmiş: yapraklar ve dallar kare kare oynar, gövde sabittir); kare, dünyadaki konuma göre
+     * kaydırılır: esinti araziyi süpürür gibi dalga dalga geçer, yan yana iki ağaç aynı anda aynı kareyi göstermez.
      * Tuval ekran pikseli ölçeğinde olmalıdır.
      */
-    private fun drawSway(c: Canvas, b: Bitmap, px: Int, py: Int, amp: Float, wx: Float, wy: Float) {
-        val w = b.width * k
+    private fun drawWind(c: Canvas, b: Bitmap, frames: Int, px: Int, py: Int, wx: Float, wy: Float) {
+        val fw = b.width / frames
+        val f = if (frames == 1) 0 else Math.floorMod(floor(windTime * WIND_FPS + wx * 0.0045f + wy * 0.0031f).toInt(), frames)
+        val w = fw * k
         val x0 = px - w / 2
-        val bh = b.height
-        if (amp <= 0f) {
-            dstPx.set(x0, py - bh * k, x0 + w, py)
-            c.drawBitmap(b, null, dstPx, pixel)
-            return
-        }
-        // Rüzgâr: hızlı salınım, üstünde yavaşça gelip geçen esinti
-        val gust = 0.55f + 0.45f * sin(windTime * 0.6f + wx * 0.0021f + wy * 0.0013f)
-        val s = sin(windTime * 2.1f + wx * 0.006f + wy * 0.004f) * amp * gust + amp * 0.35f * gust
-        val mag = abs(s)
-        val dir = if (s >= 0f) k else -k
-        // Aşağıdan yukarı: kayma 0, 1, 2... sanat pikseli olan şeritler. Yükseklik oranı h için kayma mag * h^2.
-        var rowBottom = bh            // şeridin alt satırı (dahil değil), görsel satırı olarak
-        var n = 0
-        while (rowBottom > 0) {
-            // Kaymanın n + 0.5'i geçtiği yükseklik: bu şeridin üst sınırı
-            val hTop = if (mag <= n + 0.5f) 1f else sqrt((n + 0.5f) / mag)
-            val rowTop = if (hTop >= 1f) 0 else maxOf(0, minOf(rowBottom - 1, bh - Math.round(hTop * bh)))
-            src.set(0, rowTop, b.width, rowBottom)
-            dstPx.set(x0 + n * dir, py - (bh - rowTop) * k, x0 + n * dir + w, py - (bh - rowBottom) * k)
-            c.drawBitmap(b, src, dstPx, pixel)
-            rowBottom = rowTop
-            n++
-        }
+        src.set(f * fw, 0, (f + 1) * fw, b.height)
+        dstPx.set(x0, py - b.height * k, x0 + w, py)
+        c.drawBitmap(b, src, dstPx, pixel)
     }
 
     private fun drawEnemy(c: Canvas, i: Int) {
@@ -551,26 +545,42 @@ class GameView(ctx: Context) : View(ctx) {
         val x = w.ex[i] - left
         val y = w.ey[i] - top
         val type = w.etype[i]
-        val n = ENEMY_FRAMES[type]
-        val col = ((w.time / ENEMY_FRAME[type] + w.ephase[i] * n).toInt()) % n
         // Kahramana doğru yürür: baktığı yön ona göre seçilir
         val row = World.dir4(w.hero.x - w.ex[i], w.hero.y - w.ey[i])
+        val r = World.TYPES[type].radius
         fill.color = SHADOW
-        c.drawOval(x - 22f, y - 8f, x + 22f, y + 8f, fill)
+        c.drawOval(x - r, y - r * 0.36f, x + r, y + r * 0.36f, fill)
         pixel.colorFilter = null
         pixel.alpha = 255
-        drawCell(c, enemyWalk[type], col, row, x, y)
+        if (type == World.BOSS && w.eattack[i] < World.BOSS_ATTACK_ANIM) {
+            val col = minOf(BOSS_ATTACK_FRAMES - 1, (w.eattack[i] / World.BOSS_ATTACK_ANIM * BOSS_ATTACK_FRAMES).toInt())
+            drawCell(c, bossAttack, col, row, x, y, ENEMY_CELL[type], ENEMY_FOOT_Y[type])
+        } else {
+            val n = ENEMY_FRAMES[type]
+            // Duran (menzilde bekleyen okçu, büyücü) adım atmaz; hayalet hep süzülür
+            val col = if (w.emove[i] || type == World.WRAITH) ((w.time / ENEMY_FRAME[type] + w.ephase[i] * n).toInt()) % n else 0
+            drawCell(c, enemyWalk[type], col, row, x, y, ENEMY_CELL[type], ENEMY_FOOT_Y[type])
+        }
+        if (type == World.BOSS) {
+            // Boss'un can çubuğu, başının üstünde
+            val frac = (w.ehp[i] / World.TYPES[type].hp).coerceIn(0f, 1f)
+            fill.color = INK
+            c.drawRect(x - 62f, y - 232f, x + 62f, y - 218f, fill)
+            fill.color = HP_RED
+            c.drawRect(x - 59f, y - 229f, x - 59f + 118f * frac, y - 221f, fill)
+        }
     }
 
     /**
      * Atlastaki bir hücreyi (piksel art) çizer: hücredeki ayak noktası ekrandaki (x, y) dünya noktasına gelir.
      * Ekran pikseline oturtulup tam [k] katıyla, yumuşatmadan çizilir. [x], [y] kameraya göre dünya birimidir.
+     * [cell] hücrenin kenarı, [footY] ayakların hücredeki satırıdır (ayaklar yatayda hücrenin ortasındadır).
      */
-    private fun drawCell(c: Canvas, atlas: Bitmap, col: Int, row: Int, x: Float, y: Float) {
-        src.set(col * CELL, row * CELL, (col + 1) * CELL, (row + 1) * CELL)
+    private fun drawCell(c: Canvas, atlas: Bitmap, col: Int, row: Int, x: Float, y: Float, cell: Int = CELL, footY: Int = FOOT_Y) {
+        src.set(col * cell, row * cell, (col + 1) * cell, (row + 1) * cell)
         val px = Math.round(x * ws)
         val py = Math.round(y * ws)
-        dstPx.set(px - FOOT_X * k, py - FOOT_Y * k, px + (CELL - FOOT_X) * k, py + (CELL - FOOT_Y) * k)
+        dstPx.set(px - cell / 2 * k, py - footY * k, px + (cell - cell / 2) * k, py + (cell - footY) * k)
         c.save()
         c.scale(1f / ws, 1f / ws)
         c.drawBitmap(atlas, src, dstPx, pixel)
@@ -609,10 +619,27 @@ class GameView(ctx: Context) : View(ctx) {
         pixel.alpha = 255
     }
 
-    /** Vuruş kıvılcımları: her şeyin üstünde. */
+    /** Mermiler ve vuruş kıvılcımları: her şeyin üstünde. */
     private fun drawEffects(c: Canvas) {
         val w = world
         val l = left; val tp = top
+        pixel.colorFilter = null
+        pixel.alpha = 255
+        for (i in 0 until World.MAX_SHOTS) {
+            if (w.shotLife[i] <= 0f) continue
+            val x = w.shotX[i] - l; val y = w.shotY[i] - tp
+            if (x < -CULL || x > wvW + CULL || y < -CULL || y > wvH + CULL) continue
+            val arrow = w.shotType[i] == World.ARCHER
+            val b = if (arrow) shotArrow else shotBolt
+            val px = Math.round(x * ws); val py = Math.round(y * ws)
+            c.save()
+            c.scale(1f / ws, 1f / ws)
+            // Ok uçtuğu yöne döner (görsel sağa bakar); büyü topu dönmez
+            if (arrow) c.rotate(Math.toDegrees(atan2(w.shotVY[i], w.shotVX[i]).toDouble()).toFloat(), px.toFloat(), py.toFloat())
+            dstPx.set(px - b.width * k / 2, py - b.height * k / 2, px + b.width * k - b.width * k / 2, py + b.height * k - b.height * k / 2)
+            c.drawBitmap(b, null, dstPx, pixel)
+            c.restore()
+        }
         for (i in 0 until World.MAX_SPARKS) {
             val age = w.sparkAge[i]
             if (age >= World.SPARK_LIFE) continue
@@ -891,9 +918,15 @@ class GameView(ctx: Context) : View(ctx) {
         /** Zemin karosunun kenarı (sanat pikseli). */
         const val GROUND_PX = 32
         const val ENEMY_DEATH_FRAME = 0.08f
-        /** Canavarın yürüyüş karesi sayısı ve kare süresi, türe göre (iskelet, hortlak, hayalet). */
-        val ENEMY_FRAMES = intArrayOf(6, 8, 6)
-        val ENEMY_FRAME = floatArrayOf(0.11f, 0.14f, 0.13f)
+        /** Canavarın yürüyüş karesi sayısı, kare süresi, atlas hücresi ve ayak satırı; türe göre (World'deki sırayla). */
+        val ENEMY_FRAMES = intArrayOf(6, 8, 6, 6, 6, 6)
+        val ENEMY_FRAME = floatArrayOf(0.11f, 0.14f, 0.13f, 0.11f, 0.14f, 0.15f)
+        val ENEMY_CELL = intArrayOf(80, 80, 80, 80, 80, 144)
+        val ENEMY_FOOT_Y = intArrayOf(62, 62, 62, 62, 62, 118)
+        const val BOSS_ATTACK_FRAMES = 8
+        /** Rüzgârda sallanma şeridindeki kare sayısı ve oynatma hızı (kare/saniye). */
+        const val WIND_FRAMES = 8
+        const val WIND_FPS = 7f
         /** Ölen canavarın solmaya başladığı kalan süre. */
         const val FADE_TIME = 0.35f
         /** Ekranın dışına taşan görseller için pay. */

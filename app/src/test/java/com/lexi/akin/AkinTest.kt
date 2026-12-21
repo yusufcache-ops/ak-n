@@ -254,9 +254,9 @@ class AkinTest {
         }
         // Dengeli: arazinin ne çoğu ne azı ağaçlık
         val share = trees / ((2 * n + 1f) * (2 * n + 1f))
-        assertTrue("ağaç oranı $share", share > 0.12f && share < 0.4f)
-        // Ağaçların çoğu tek başına değil, kümeler (ormanlar) hâlinde
-        assertTrue(withNeighbour > trees * 0.6f)
+        assertTrue("ağaç oranı $share", share > 0.06f && share < 0.2f)
+        // Ağaçlar rastgele dağılmış olsaydı komşusu olanların oranı 2 x pay kadar olurdu; kümeler hâlinde olduğu için çok daha fazla
+        assertTrue("komşulu ${withNeighbour.toFloat() / trees}", withNeighbour > trees * 0.4f)
         // Başlangıç noktasının çevresi açık
         for (cx in -2..1) for (cy in -2..1) assertEquals(-1, Terrain.tree(cx, cy))
     }
@@ -347,5 +347,70 @@ class AkinTest {
         assertEquals("0.1.7", info.name)
         assertEquals("https://example.com/akin-7.apk", info.apkUrl)
         assertNull(Updater.parseRelease(json, 7))
+    }
+
+    @Test fun okcuMenzildeDururVeOkAtar() {
+        val w = World(1)
+        w.hero.cooldown = 1e9f
+        w.addEnemy(World.ARCHER, 900f, 0f)
+        val range = World.TYPES[World.ARCHER].range
+        // (ilk iskeletler kahramana varmadan biter)
+        repeat(390) { w.update(1f / 60f) }
+        // Kahramana değecek kadar yaklaşmaz, menzilde bekler
+        assertEquals(range, hypot(w.ex[0] - w.hero.x, w.ey[0] - w.hero.y), 2f)
+        assertFalse(w.emove[0])
+        // Okları kahramana değip hasar verir
+        assertTrue("can ${w.hero.hp}", w.hero.hp < World.HERO_HP)
+        assertEquals(0f, (World.HERO_HP - w.hero.hp) % World.TYPES[World.ARCHER].damage, 0.001f)
+    }
+
+    @Test fun mermiIskalarsaHasarVermez() {
+        val w = World(1)
+        w.hero.cooldown = 1e9f
+        w.addEnemy(World.MAGE, 430f, 0f)
+        w.etimer[0] = 0f
+        w.update(1f / 60f)
+        assertEquals(1, (0 until World.MAX_SHOTS).count { w.shotLife[it] > 0f })
+        // Kahraman yana kaçar: büyü boşa gider ve ömrü bitince kaybolur
+        w.etimer[0] = 1e9f
+        w.hero.y = 600f
+        repeat(60 * 4) { w.update(1f / 60f) }
+        assertEquals(World.HERO_HP, w.hero.hp, 0f)
+        assertEquals(0, (0 until World.MAX_SHOTS).count { w.shotLife[it] > 0f })
+    }
+
+    @Test fun bossSavururVeAgirHasarVerir() {
+        val w = World(1)
+        w.hero.cooldown = 1e9f
+        w.addEnemy(World.BOSS, 200f, 0f)
+        var swung = false
+        repeat(60 * 4) { w.update(1f / 60f); if (w.eattack[0] < World.BOSS_ATTACK_ANIM) swung = true }
+        assertTrue(swung)
+        assertTrue("can ${w.hero.hp}", w.hero.hp <= World.HERO_HP - World.TYPES[World.BOSS].damage)
+        // Savurma başladıktan sonra uzaklaşan kahraman hasar almaz
+        val v = World(1)
+        v.hero.cooldown = 1e9f
+        v.addEnemy(World.BOSS, 100f, 0f)
+        v.update(1f / 60f)
+        assertTrue(v.eattack[0] < World.BOSS_ATTACK_ANIM)
+        v.hero.x = -600f
+        repeat(60) { v.update(1f / 60f) }
+        assertEquals(World.HERO_HP, v.hero.hp, 0f)
+    }
+
+    @Test fun bossGeriSavrulmazVeBelirliAraliklaGelir() {
+        val w = World(1)
+        w.hero.invuln = 1e9f
+        w.addEnemy(World.BOSS, 55f, 0f)
+        val x0 = w.ex[0]
+        w.hero.cooldown = 0f
+        repeat(30) { w.update(1f / 60f) }
+        assertTrue(w.ehp[0] < World.TYPES[World.BOSS].hp)
+        assertEquals(x0, w.ex[0], 0.001f)
+        val v = World(2)
+        v.hero.invuln = 1e9f; v.hero.cooldown = 1e9f
+        var t = 0f
+        while (t < World.BOSS_EVERY + 1f) { v.update(1f / 30f); t += 1f / 30f }
+        assertEquals(1, (0 until v.enemyCount).count { v.etype[it] == World.BOSS })
     }
 }

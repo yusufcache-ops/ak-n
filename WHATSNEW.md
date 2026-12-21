@@ -1,8 +1,6 @@
-Canlı doğa: ormanlar, çiçekler ve rüzgâr.
+Gerçekçi rüzgâr, seyrek ormanlar ve yeni düşmanlar.
 
-- Ormanlar: çam, köknar, meşe, huş ve kuru ağaçlar kümeler hâlinde; aralarda açık çayırlar
-- Çiçekli çayırlar, ot öbekleri ve ormanda mantarlar
-- Rüzgâr: ağaçlar, çalılar, otlar ve çiçekler esintiyle sallanıyor
-- Zemin daha doğal: karolar çeşitlendi, yollar yer yer genişleyip daralıyor
-- Ağaç gövdeleri, kayalar, mezar taşları ve duvarlar artık engel; canavarlar çevrelerinden dolanıyor, hayaletler içlerinden geçiyor
-- Kahraman bir ağacın arkasında kalınca o ağaç saydamlaşıyor
+- Rüzgâr artık elle çizilmiş kare kare animasyon: ağaçların yaprakları ve dalları, çalılar, otlar ve çiçekler oynuyor (gövdeler sabit).
+- Ormanlar seyreldi: ağaçların arası açıldı, ormanlık alan azaldı.
+- Yeni düşmanlar: Lanetli Okçu (uzaktan ok atar), Kara Büyücü (yavaş ama sert büyü topu), Ölüm Şövalyesi (boss; iki dakikada bir gelir, ağır savurur, can çubuğu vardır).
+- Otlar biraz arttı.

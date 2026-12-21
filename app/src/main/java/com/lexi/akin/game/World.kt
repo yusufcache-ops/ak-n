@@ -42,8 +42,14 @@ class Hero {
     var hitPending = false
 }
 
-/** Canavar türü: hız, can, hasar, çarpışma yarıçapı. */
-class EnemyType(val speed: Float, val hp: Float, val damage: Float, val radius: Float)
+/**
+ * Canavar türü: hız, can, hasar, çarpışma yarıçapı. [range] > 0 ise uzaktan saldırır: kahramana o kadar yaklaşıp durur,
+ * [reload] saniyede bir [shotSpeed] hızında mermi atar (hasarı [damage]); değerek hasar vermez.
+ */
+class EnemyType(
+    val speed: Float, val hp: Float, val damage: Float, val radius: Float,
+    val range: Float = 0f, val reload: Float = 0f, val shotSpeed: Float = 0f,
+)
 
 /**
  * Oyun dünyası. Android'e bağımlı değildir, birim testleriyle denenir.
@@ -82,6 +88,22 @@ class World(seed: Long = System.nanoTime()) {
     val edying = FloatArray(MAX_ENEMIES)
     /** Adım karesi herkes için aynı anda değişmesin diye kişisel kayma. */
     val ephase = FloatArray(MAX_ENEMIES)
+    /** Bir sonraki atışa (okçu, büyücü) ya da savurmaya (boss) kalan süre. */
+    val etimer = FloatArray(MAX_ENEMIES)
+    /** Boss'un savurmasında geçen süre; [BOSS_ATTACK_ANIM] ve üstü = savurmuyor. */
+    val eattack = FloatArray(MAX_ENEMIES)
+    /** Bu karede yürüdü mü (duranlar adım atmasın). */
+    val emove = BooleanArray(MAX_ENEMIES)
+
+    // Düşman mermileri (ok, büyü): sabit dizi, ömrü biten yer yeniden kullanılır
+    val shotX = FloatArray(MAX_SHOTS)
+    val shotY = FloatArray(MAX_SHOTS)
+    val shotVX = FloatArray(MAX_SHOTS)
+    val shotVY = FloatArray(MAX_SHOTS)
+    /** Mermiyi atan canavarın türü ([ARCHER] ya da [MAGE]). */
+    val shotType = IntArray(MAX_SHOTS)
+    /** Kalan ömür; 0 ve altı = boş. */
+    val shotLife = FloatArray(MAX_SHOTS)
 
     // Vuruş kıvılcımları (kısa ömürlü efekt), halka dizi
     val sparkX = FloatArray(MAX_SPARKS)
@@ -91,6 +113,8 @@ class World(seed: Long = System.nanoTime()) {
     private var sparkNext = 0
 
     private var spawnTimer = 1.5f
+    /** Bir sonraki boss'un geleceği oyun süresi. */
+    private var nextBoss = BOSS_EVERY
 
     fun update(dtRaw: Float) {
         // Takılma ya da arka plandan dönüşte kahraman ışınlanmasın
@@ -110,6 +134,7 @@ class World(seed: Long = System.nanoTime()) {
         if (h.attackTime < ATTACK_ANIM) h.attackTime += dt
 
         moveEnemies(dt)
+        moveShots(dt)
         if (!h.dead) attack(dt)
         for (i in 0 until MAX_SPARKS) if (sparkAge[i] < SPARK_LIFE) sparkAge[i] += dt
 
@@ -154,16 +179,27 @@ class World(seed: Long = System.nanoTime()) {
             // Ekranın köşesinden de uzakta, kahramanın çevresindeki bir çemberde
             val dist = hypot(viewW, viewH) / 2f + SPAWN_MARGIN
             val a = rng.nextFloat() * 2f * PI.toFloat()
-            // Hayaletler 20., hortlaklar 40. saniyeden sonra, giderek artan oranda gelir
+            // Hayaletler 20., hortlaklar 40., okçular 45., büyücüler 70. saniyeden sonra, giderek artan oranda gelir
             val wraithChance = ((time - 20f) / 100f).coerceIn(0f, 1f) * 0.25f
             val ghoulChance = ((time - 40f) / 120f).coerceIn(0f, 1f) * 0.2f
+            val archerChance = ((time - 45f) / 120f).coerceIn(0f, 1f) * 0.12f
+            val mageChance = ((time - 70f) / 150f).coerceIn(0f, 1f) * 0.08f
             val r = rng.nextFloat()
             val type = when {
                 r < wraithChance -> WRAITH
                 r < wraithChance + ghoulChance -> GHOUL
+                r < wraithChance + ghoulChance + archerChance -> ARCHER
+                r < wraithChance + ghoulChance + archerChance + mageChance -> MAGE
                 else -> SKELETON
             }
             addEnemy(type, hero.x + cos(a) * dist, hero.y + sin(a) * dist)
+        }
+        // Boss belirli aralıklarla tek başına gelir
+        if (time >= nextBoss) {
+            nextBoss += BOSS_EVERY
+            val dist = hypot(viewW, viewH) / 2f + SPAWN_MARGIN
+            val a = rng.nextFloat() * 2f * PI.toFloat()
+            addEnemy(BOSS, hero.x + cos(a) * dist, hero.y + sin(a) * dist)
         }
     }
 
@@ -175,6 +211,10 @@ class World(seed: Long = System.nanoTime()) {
         ehp[i] = TYPES[type].hp
         edying[i] = 0f
         ephase[i] = rng.nextFloat()
+        // İlk atış hemen gelmesin; herkes aynı anda atmasın
+        etimer[i] = TYPES[type].reload * (0.4f + 0.6f * rng.nextFloat())
+        eattack[i] = BOSS_ATTACK_ANIM
+        emove[i] = false
         enemyCount++
         return i
     }
@@ -184,6 +224,7 @@ class World(seed: Long = System.nanoTime()) {
         ex[i] = ex[last]; ey[i] = ey[last]
         ehp[i] = ehp[last]; etype[i] = etype[last]
         edying[i] = edying[last]; ephase[i] = ephase[last]
+        etimer[i] = etimer[last]; eattack[i] = eattack[last]; emove[i] = emove[last]
         enemyCount = last
     }
 
@@ -196,23 +237,49 @@ class World(seed: Long = System.nanoTime()) {
                 if (edying[i] <= 0f) { removeEnemy(i); continue }
                 i++; continue
             }
-            val t = TYPES[etype[i]]
+            val type = etype[i]
+            val t = TYPES[type]
             val dx = h.x - ex[i]
             val dy = h.y - ey[i]
             val d = sqrt(dx * dx + dy * dy)
             val touch = HERO_RADIUS + t.radius
-            // Kahramana değene kadar yürür (ölü kahramanın üstüne yığılmaz, yerinde bekler)
-            if (d > touch * 0.85f && !h.dead && d > 0.001f) {
-                val step = min(t.speed * dt, d - touch * 0.85f)
+            if (etimer[i] > 0f) etimer[i] -= dt
+            emove[i] = false
+
+            // Boss savururken yerinde durur; kılıç inerken kahraman yakındaysa hasar verir
+            if (type == BOSS && eattack[i] < BOSS_ATTACK_ANIM) {
+                val before = eattack[i]
+                eattack[i] += dt
+                if (before < BOSS_HIT_DELAY && eattack[i] >= BOSS_HIT_DELAY &&
+                    !h.dead && h.invuln <= 0f && d < touch + BOSS_REACH) hurtHero(t.damage)
+                i++; continue
+            }
+
+            // Yakın dövüşçüler değene kadar, uzaktan saldıranlar menzile girene kadar yürür
+            // (ölü kahramanın üstüne yığılmazlar, yerinde beklerler)
+            val stop = if (t.range > 0f) t.range else touch * 0.85f
+            if (d > stop && !h.dead && d > 0.001f) {
+                val step = min(t.speed * dt, d - stop)
                 ex[i] += dx / d * step
                 ey[i] += dy / d * step
+                emove[i] = true
                 // Hayalet her şeyin içinden geçer; diğerleri gövdelerin ve kayaların çevresinden dolanır
-                if (etype[i] != WRAITH) {
+                if (type != WRAITH) {
                     Terrain.push(ex[i], ey[i], ENEMY_FOOT)
                     ex[i] = Terrain.outX; ey[i] = Terrain.outY
                 }
             }
-            if (d < touch && !h.dead && h.invuln <= 0f) hurtHero(t.damage)
+            if (!h.dead) when {
+                t.range > 0f -> if (d < t.range + SHOT_SLACK && d > 0.001f && etimer[i] <= 0f) {
+                    etimer[i] = t.reload
+                    shoot(type, ex[i], ey[i] - SHOT_HEIGHT, dx / d, dy / d, t.shotSpeed)
+                }
+                type == BOSS -> if (d < touch + BOSS_REACH * 0.5f && etimer[i] <= 0f) {
+                    eattack[i] = 0f
+                    etimer[i] = BOSS_ATTACK_INTERVAL
+                }
+                else -> if (d < touch && h.invuln <= 0f) hurtHero(t.damage)
+            }
             i++
         }
         separate()
@@ -240,6 +307,38 @@ class World(seed: Long = System.nanoTime()) {
                 val py = dy / d * push
                 ex[i] -= px; ey[i] -= py
                 ex[j] += px; ey[j] += py
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- mermiler
+
+    private fun shoot(type: Int, x: Float, y: Float, dirX: Float, dirY: Float, speed: Float) {
+        for (i in 0 until MAX_SHOTS) {
+            if (shotLife[i] > 0f) continue
+            shotX[i] = x; shotY[i] = y
+            shotVX[i] = dirX * speed; shotVY[i] = dirY * speed
+            shotType[i] = type
+            shotLife[i] = SHOT_LIFE
+            return
+        }
+    }
+
+    /** Mermiler düz uçar (ağaçların üstünden geçer); kahramana değen hasar verip kaybolur. */
+    private fun moveShots(dt: Float) {
+        val h = hero
+        for (i in 0 until MAX_SHOTS) {
+            if (shotLife[i] <= 0f) continue
+            shotLife[i] -= dt
+            shotX[i] += shotVX[i] * dt
+            shotY[i] += shotVY[i] * dt
+            if (h.dead) continue
+            // Mermi gövde hizasında uçar: kahramanın gövdesiyle karşılaştırılır
+            val dx = shotX[i] - h.x
+            val dy = shotY[i] - (h.y - SHOT_HEIGHT)
+            if (dx * dx + dy * dy < SHOT_HIT * SHOT_HIT) {
+                shotLife[i] = 0f
+                if (h.invuln <= 0f) hurtHero(TYPES[shotType[i]].damage)
             }
         }
     }
@@ -302,8 +401,8 @@ class World(seed: Long = System.nanoTime()) {
             if (ehp[i] <= 0f) {
                 edying[i] = DYING_TIME
                 kills++
-            } else if (d > 0.001f) {
-                // Ölmeyen geri savrulur
+            } else if (d > 0.001f && etype[i] != BOSS) {
+                // Ölmeyen geri savrulur (boss yerinden oynamaz)
                 ex[i] += dx / d * KNOCKBACK
                 ey[i] += dy / d * KNOCKBACK
             }
@@ -351,6 +450,23 @@ class World(seed: Long = System.nanoTime()) {
         /** Doğma hızının en yükseğe çıktığı süre (saniye). */
         const val RAMP_TIME = 240f
 
+        const val MAX_SHOTS = 48
+        const val SHOT_LIFE = 3f
+        /** Merminin yerden yüksekliği (gövde hizası) ve kahramana değme uzaklığı. */
+        const val SHOT_HEIGHT = 40f
+        const val SHOT_HIT = 30f
+        /** Menzilin biraz dışına çıkan kahramana da atış yapılır. */
+        const val SHOT_SLACK = 60f
+
+        /** Boss'un geliş aralığı (saniye). */
+        const val BOSS_EVERY = 120f
+        /** Boss savurması: 8 kare; kılıç [BOSS_HIT_DELAY] anında iner. */
+        const val BOSS_ATTACK_ANIM = 0.8f
+        const val BOSS_HIT_DELAY = 0.5f
+        const val BOSS_ATTACK_INTERVAL = 1.8f
+        /** Boss'un kılıcının gövdesinden öteye uzandığı mesafe. */
+        const val BOSS_REACH = 70f
+
         const val MAX_SPARKS = 24
         const val SPARK_LIFE = 0.22f
 
@@ -370,10 +486,16 @@ class World(seed: Long = System.nanoTime()) {
         const val SKELETON = 0
         const val GHOUL = 1
         const val WRAITH = 2
+        const val ARCHER = 3
+        const val MAGE = 4
+        const val BOSS = 5
         val TYPES = arrayOf(
             EnemyType(speed = 150f, hp = 10f, damage = 8f, radius = 22f),   // iskelet: zayıf, kalabalık
             EnemyType(speed = 95f, hp = 30f, damage = 14f, radius = 28f),   // hortlak: yavaş, dayanıklı, üç vuruşta ölür
             EnemyType(speed = 235f, hp = 10f, damage = 6f, radius = 20f),   // hayalet: hızlı, kırılgan
+            EnemyType(speed = 140f, hp = 10f, damage = 7f, radius = 22f, range = 400f, reload = 2.2f, shotSpeed = 520f),  // okçu: uzaktan ok atar
+            EnemyType(speed = 105f, hp = 20f, damage = 12f, radius = 22f, range = 430f, reload = 3.2f, shotSpeed = 300f), // büyücü: yavaş ama sert büyü
+            EnemyType(speed = 115f, hp = 300f, damage = 25f, radius = 44f), // Ölüm Şövalyesi (boss): ağır savurma
         )
     }
 }
@@ -518,8 +640,8 @@ object Terrain {
         }
         val wood = forest(Math.floorDiv(ix, 2), Math.floorDiv(iy, 2))
         return when {
-            r < 0.07f -> TUFT
-            wood > FOREST_EDGE && r < 0.13f -> MUSHROOM
+            r < 0.11f -> TUFT
+            wood > FOREST_EDGE && r < 0.16f -> MUSHROOM
             r > 0.985f -> FLOWER_WHITE
             else -> 0
         }
@@ -538,7 +660,7 @@ object Terrain {
     fun tree(cx: Int, cy: Int): Int {
         if (cx in -2..1 && cy in -2..1) return -1
         val r = rand(cx, cy, 7)
-        val wood = r < 0.72f && forest(cx, cy) > FOREST_EDGE
+        val wood = r < FOREST_FILL && forest(cx, cy) > FOREST_EDGE
         if (!wood && r > 0.03f) return -1
         val t = rand(cx, cy, 8)
         // Ormanın bir kısmı iğne yapraklı, bir kısmı yapraklıdır
@@ -624,7 +746,9 @@ object Terrain {
         outX = px; outY = py
     }
 
-    const val FOREST_EDGE = 0.56f
+    const val FOREST_EDGE = 0.6f
+    /** Ormanın içinde bir hücrede ağaç olma oranı (seyrek: aralarında rahat yürünür). */
+    const val FOREST_FILL = 0.42f
     /** Gövdenin yarıçapı ve merkezinin ağacın dibinden yukarı uzaklığı. */
     const val TRUNK_R = 13f
     const val TRUNK_UP = 8f
