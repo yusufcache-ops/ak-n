@@ -77,6 +77,15 @@ for f in sorted(os.listdir(os.path.join(SRC, 'esya'))):
 for ad in sorted(os.listdir(os.path.join(SRC, 'kare'))):
     d = os.path.join(SRC, 'kare', ad)
     frames = [Image.open(os.path.join(d, '%d.png' % i)).convert('RGBA') for i in range(len(os.listdir(d)))]
+    if ad == 'fx_bolt':
+        # Şimşeğin çevresindeki koyu hale silinir: yalnız parlak çizgi kalır
+        for fr in frames:
+            q = fr.load()
+            for y in range(fr.height):
+                for x in range(fr.width):
+                    r, g, b, a = q[x, y]
+                    if a and r + g + b < 330:
+                        q[x, y] = (0, 0, 0, 0)
     box = None
     for im in frames:
         b = im.getbbox()
@@ -118,3 +127,18 @@ for f in sorted(os.listdir(os.path.join(SRC, 'yetenek'))):
     out.paste(im, ((32 - im.width) // 2, (32 - im.height) // 2))
     out.save(os.path.join(CIKTI, 'skill_' + f))
 print('skill', len(os.listdir(os.path.join(SRC, 'yetenek'))))
+
+# Yetenek efektleri (tasarim/pixellab/efekt): boş kenarları kırpılır, adıyla kaydedilir. Kılıç ve balta oyunda döndürülür.
+for f in sorted(os.listdir(os.path.join(SRC, 'efekt'))):
+    im = Image.open(os.path.join(SRC, 'efekt', f)).convert('RGBA')
+    im = im.crop(im.getbbox())
+    if f == 'fx_aura.png':
+        # Halenin ortasındaki koyu dolgu saydamlaştırılır: yalnız alev halkası belirgin kalır, içi hafif gölge olur
+        q = im.load()
+        for y in range(im.height):
+            for x in range(im.width):
+                r, g, b, a = q[x, y]
+                if a and g < 110:
+                    q[x, y] = (r, g, b, 70)
+    im.save(os.path.join(CIKTI, f))
+    print(f[:-4], im.size)

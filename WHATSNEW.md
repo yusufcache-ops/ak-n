@@ -1,5 +1,6 @@
-Seviye atlayınca yetenek seçimi.
+Altı saldırı yeteneği ve nihai hâlleri.
 
-- Ruh çubuğu dolunca oyun durur, üç yetenek kartından biri seçilir
-- Sekiz yetenek, her biri 5 kademe: Keskin Kılıç, Hızlı Savuruş, Çevik Adımlar, Demir Beden, Geniş Yay, Ruh Çağrısı, Can Çalma, Yenilenme
-- Kartta simge, etki ve kademe noktaları görünür
+- Seviye atlayınca artık saldırı yetenekleri seçilir: Dönen Kılıçlar, Ruh Küresi, Şimşek, Yer Sarsıntısı, Lanet Halesi, Savrulan Balta
+- Her yeteneğin 6 kademesi var; 6. kademede nihai hâline dönüşür: Kılıç Fırtınası, Ruh Seli, Gök Gazabı, Deprem, Ölüm Halesi, Kasırga Baltası
+- Hepsi kendiliğinden çalışır; görselleri ve efektleri piksel tarzda
+- Eski sekiz yükseltme (hasar, hız, can...) seçim ekranından çıktı; sikke sistemine ayrıldı

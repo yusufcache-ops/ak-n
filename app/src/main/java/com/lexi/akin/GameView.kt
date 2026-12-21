@@ -22,6 +22,7 @@ import com.lexi.akin.update.UpdateState
 import com.lexi.akin.update.Updater
 import kotlin.math.ceil
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -109,8 +110,19 @@ class GameView(ctx: Context) : View(ctx) {
     private lateinit var coinSmall: Bitmap
     /** Sol üstteki birleşik gösterge: portre + can ve ruh çubuklarının çerçevesi tek görsel (PixelLab). */
     private lateinit var hud: Bitmap
-    /** Yetenek simgeleri, World'deki yetenek sırasıyla. */
+    /** Saldırı yeteneklerinin simgeleri, World'deki yetenek sırasıyla. */
     private lateinit var skillIcons: Array<Bitmap>
+    // Yetenek efektleri (PixelLab): kılıç ve balta yukarı bakar, oyunda döndürülür; küre, patlama ve şimşek kare şerididir
+    private lateinit var fxSword: Bitmap
+    private lateinit var fxSword2: Bitmap
+    private lateinit var fxAxe: Bitmap
+    private lateinit var fxAxe2: Bitmap
+    private lateinit var fxQuake: Bitmap
+    private lateinit var fxAura: Bitmap
+    private lateinit var fxAura2: Bitmap
+    private lateinit var fxOrb: Bitmap
+    private lateinit var fxBoom: Bitmap
+    private lateinit var fxBolt: Bitmap
     private lateinit var potion: Bitmap
     private lateinit var crow: Bitmap
     private lateinit var deer: Bitmap
@@ -159,9 +171,14 @@ class GameView(ctx: Context) : View(ctx) {
         coinSmall = raw(R.drawable.px_coin_small)
         hud = raw(R.drawable.px_hud)
         skillIcons = arrayOf(
-            raw(R.drawable.skill_0), raw(R.drawable.skill_1), raw(R.drawable.skill_2), raw(R.drawable.skill_3),
-            raw(R.drawable.skill_4), raw(R.drawable.skill_5), raw(R.drawable.skill_6), raw(R.drawable.skill_7),
+            raw(R.drawable.skill_0), raw(R.drawable.skill_1), raw(R.drawable.skill_2),
+            raw(R.drawable.skill_3), raw(R.drawable.skill_4), raw(R.drawable.skill_5),
         )
+        fxSword = raw(R.drawable.fx_sword); fxSword2 = raw(R.drawable.fx_sword2)
+        fxAxe = raw(R.drawable.fx_axe); fxAxe2 = raw(R.drawable.fx_axe2)
+        fxQuake = raw(R.drawable.fx_quake)
+        fxAura = raw(R.drawable.fx_aura); fxAura2 = raw(R.drawable.fx_aura2)
+        fxOrb = raw(R.drawable.fx_orb); fxBoom = raw(R.drawable.fx_boom); fxBolt = raw(R.drawable.fx_bolt)
         potion = raw(R.drawable.px_potion)
         crow = raw(R.drawable.px_crow)
         deer = raw(R.drawable.px_deer)
@@ -181,6 +198,8 @@ class GameView(ctx: Context) : View(ctx) {
     private val text = Paint(Paint.ANTI_ALIAS_FLAG)
     /** Piksel art için: yumuşatma yok. */
     private val pixel = Paint()
+    /** Deprem'in (nihai sarsıntı) halkası kızıl görünür. */
+    private val quakeTint = PorterDuffColorFilter(0x88E0483A.toInt(), PorterDuff.Mode.SRC_ATOP)
     private val hurtTint = PorterDuffColorFilter(0x99E0483A.toInt(), PorterDuff.Mode.SRC_ATOP)
     private val src = Rect()
     private val dstPx = Rect()
@@ -371,6 +390,7 @@ class GameView(ctx: Context) : View(ctx) {
         drawGround(c)
         c.save()
         c.scale(ws, ws)
+        drawGroundFx(c)
         drawFallen(c)
         drawSorted(c)
         drawEffects(c)
@@ -434,6 +454,54 @@ class GameView(ctx: Context) : View(ctx) {
             val wx = Terrain.decalX(ix, iy); val wy = Terrain.decalY(ix, iy)
             drawWind(c, decals[kind]!!, if (kind == Terrain.MUSHROOM) 1 else WIND_FRAMES, Math.round((wx - left) * ws), Math.round((wy - top) * ws), wx, wy)
         }
+    }
+
+    /**
+     * Yerdeki yetenek efektleri (herkesin altında): Lanet Halesi kahramanın çevresinde nabız gibi atar,
+     * Yer Sarsıntısı'nın halkası büyüyerek solar. Kuşbakışı zemine yatık görünsünler diye dikeyde basık çizilirler.
+     */
+    private fun drawGroundFx(c: Canvas) {
+        val w = world
+        val h = w.hero
+        pixel.colorFilter = null
+        val ar = w.auraRadius()
+        if (ar > 0f && !h.dead) {
+            val x = h.x - left; val y = h.y - top
+            pixel.alpha = 165 + (45f * sin(windTime * 3.2f)).toInt()
+            dst.set(x - ar, y - ar * GROUND_SQUASH, x + ar, y + ar * GROUND_SQUASH)
+            c.drawBitmap(if (w.power[World.AURA] == World.MAX_POWER) fxAura2 else fxAura, null, dst, pixel)
+        }
+        if (w.power[World.QUAKE] == World.MAX_POWER) pixel.colorFilter = quakeTint
+        for (q in 0 until World.MAX_QUAKES) {
+            val age = w.quakeAge[q]
+            if (age >= World.QUAKE_LIFE) continue
+            val p = age / World.QUAKE_LIFE
+            val r = w.quakeR[q] * (0.3f + 0.7f * p) * 1.12f
+            val x = w.quakeX[q] - left; val y = w.quakeY[q] - top
+            pixel.alpha = ((1f - p * p) * 255f).toInt()
+            dst.set(x - r, y - r * GROUND_SQUASH, x + r, y + r * GROUND_SQUASH)
+            c.drawBitmap(fxQuake, null, dst, pixel)
+        }
+        pixel.colorFilter = null
+        pixel.alpha = 255
+    }
+
+    /**
+     * Görseli ortası dünyadaki (x, y) noktasına gelecek biçimde, [deg] derece döndürerek çizer (piksel art, tam [k] katı).
+     * [frames] > 1 ise görsel bir kare şerididir ve [f]. karesi çizilir. [len] > 0 ise görsel o uzunluğa (dünya birimi)
+     * gerilir: zincirleme şimşek iki nokta arasına böyle uzanır. [x], [y] kameraya göre dünya birimidir.
+     */
+    private fun drawRot(c: Canvas, b: Bitmap, x: Float, y: Float, deg: Float, frames: Int = 1, f: Int = 0, len: Float = 0f) {
+        val fw = b.width / frames
+        val px = Math.round(x * ws); val py = Math.round(y * ws)
+        val hh = if (len > 0f) Math.round(len * ws) else b.height * k
+        src.set(f * fw, 0, (f + 1) * fw, b.height)
+        dstPx.set(px - fw * k / 2, py - hh / 2, px - fw * k / 2 + fw * k, py - hh / 2 + hh)
+        c.save()
+        c.scale(1f / ws, 1f / ws)
+        if (deg != 0f) c.rotate(deg, px.toFloat(), py.toFloat())
+        c.drawBitmap(b, src, dstPx, pixel)
+        c.restore()
     }
 
     /** Yerde yatanlar (ölen canavarlar, ölü kahraman): herkesin altında çizilir, canavarlar solarak kaybolur. */
@@ -752,6 +820,7 @@ class GameView(ctx: Context) : View(ctx) {
             c.drawBitmap(b, null, dstPx, pixel)
             c.restore()
         }
+        drawPowers(c)
         for (i in 0 until World.MAX_SPARKS) {
             val age = w.sparkAge[i]
             if (age >= World.SPARK_LIFE) continue
@@ -772,6 +841,55 @@ class GameView(ctx: Context) : View(ctx) {
             c.drawOval(x - 14f, y - 5f, x + 14f, y + 5f, fill)
             val f = (windTime * 14f + w.critPhase[j] * CROW_FRAMES).toInt() % CROW_FRAMES
             drawStrip(c, crow, CROW_FRAMES, f, x, y - CROW_HEIGHT, 0, w.critVX[j] < 0f)
+        }
+    }
+
+    /** Saldırı yeteneklerinin havadaki efektleri: dönen kılıçlar, küreler, baltalar, patlamalar ve şimşekler. */
+    private fun drawPowers(c: Canvas) {
+        val w = world
+        val h = w.hero
+        val l = left; val tp = top
+        pixel.colorFilter = null
+        pixel.alpha = 255
+        if (!h.dead) {
+            // Dönen kılıçlar: ucu dışarı bakar
+            val final = w.power[World.ORBIT] == World.MAX_POWER
+            for (s in 0 until w.orbitCount()) {
+                val a = w.orbitA(s); val r = w.orbitR(s)
+                drawRot(c, if (final) fxSword2 else fxSword, h.x + cos(a) * r - l, h.y - World.BODY_HEIGHT + sin(a) * r * 0.86f - tp, Math.toDegrees(a.toDouble()).toFloat() + 90f)
+            }
+            // Kasırga Baltası: sarmal çizerek dönen üç balta
+            if (w.power[World.AXE] == World.MAX_POWER) for (s in 0 until 3) {
+                val a = w.spiralA(s); val r = w.spiralR(s)
+                drawRot(c, fxAxe2, h.x + cos(a) * r - l, h.y - World.BODY_HEIGHT + sin(a) * r - tp, w.spiralTime * 900f + s * 120f)
+            }
+        }
+        for (b in 0 until World.MAX_BOLTS) {
+            if (w.boltLife[b] <= 0f) continue
+            val x = w.boltX[b] - l; val y = w.boltY[b] - tp
+            if (x < -CULL || x > wvW + CULL || y < -CULL || y > wvH + CULL) continue
+            if (w.boltKind[b] == World.ORB) drawRot(c, fxOrb, x, y, 0f, ORB_FRAMES, (w.boltAge[b] * 12f).toInt() % ORB_FRAMES)
+            else drawRot(c, fxAxe, x, y, w.boltAge[b] * 900f)
+        }
+        for (b in 0 until World.MAX_BOOMS) {
+            val age = w.boomAge[b]
+            if (age >= World.BOOM_LIFE) continue
+            drawRot(c, fxBoom, w.boomX[b] - l, w.boomY[b] - tp, 0f, BOOM_FRAMES, minOf(BOOM_FRAMES - 1, (age / World.BOOM_LIFE * BOOM_FRAMES).toInt()))
+        }
+        // Şimşekler: gökten hedefe iner; zincir halkası iki düşmanın arasına uzanır
+        for (z in 0 until World.MAX_ZAPS) {
+            val age = w.zapAge[z]
+            if (age >= World.ZAP_LIFE) continue
+            val f = minOf(ZAP_FRAMES - 1, (age / World.ZAP_LIFE * ZAP_FRAMES).toInt())
+            val x2 = w.zapX2[z] - l; val y2 = w.zapY2[z] - World.BODY_HEIGHT * 0.5f - tp
+            if (w.zapChain[z]) {
+                val x1 = w.zapX1[z] - l; val y1 = w.zapY1[z] - tp
+                val len = hypot(x2 - x1, y2 - y1)
+                drawRot(c, fxBolt, (x1 + x2) / 2f, (y1 + y2) / 2f, Math.toDegrees(atan2(y2 - y1, x2 - x1).toDouble()).toFloat() - 90f, ZAP_FRAMES, f, len)
+            } else {
+                val hgt = fxBolt.height * 2f
+                drawRot(c, fxBolt, x2, y2 - hgt / 2f, 0f, ZAP_FRAMES, f)
+            }
         }
     }
 
@@ -974,27 +1092,33 @@ class GameView(ctx: Context) : View(ctx) {
         for (j in 0 until n) {
             val k = w.offer[j]
             val r = cards[j]
+            val lv = w.power[k]
+            val final = lv + 1 == World.MAX_POWER
             r.set(x, top, x + CARD_W, top + CARD_H)
             box(c, x, top + 14f, x + CARD_W, top + CARD_H + 14f, PANEL_SHADOW)
-            box(c, x, top, x + CARD_W, top + CARD_H, PANEL, GOLD)
+            // Nihai hâle dönüşecek kart ruh renginde çerçevelenir
+            box(c, x, top, x + CARD_W, top + CARD_H, PANEL, if (final) SOUL else GOLD)
             // Simge: koyu bir yuvanın içinde
             val ic = 192f
             val ix = x + (CARD_W - ic) / 2f; val iy = top + 44f
-            box(c, ix - 18f, iy - 18f, ix + ic + 18f, iy + ic + 18f, INK, GOLD_DARK)
+            box(c, ix - 18f, iy - 18f, ix + ic + 18f, iy + ic + 18f, INK, if (final) SOUL_DEEP else GOLD_DARK)
             pixel.colorFilter = null; pixel.alpha = 255
             dst.set(ix, iy, ix + ic, iy + ic)
             c.drawBitmap(skillIcons[k], null, dst, pixel)
-            font(pxBold, 40f, CREAM, Paint.Align.CENTER)
-            c.drawText(SKILL_NAME[k], x + CARD_W / 2f, top + 322f, text)
-            font(pxReg, 28f, MUTED, Paint.Align.CENTER)
-            c.drawText(SKILL_TEXT[k], x + CARD_W / 2f, top + 368f, text)
-            // Kademe noktaları
+            font(pxBold, 40f, if (final) SOUL else CREAM, Paint.Align.CENTER)
+            c.drawText(if (final) POWER_FINAL[k] else POWER_NAME[k], x + CARD_W / 2f, top + 318f, text)
+            font(pxReg, 27f, MUTED, Paint.Align.CENTER)
+            c.drawText(if (final) POWER_FINAL_TEXT[k] else if (lv == 0) POWER_TEXT[k] else POWER_UP_TEXT[k], x + CARD_W / 2f, top + 362f, text)
+            font(pxMed, 24f, if (final) SOUL else GOLD, Paint.Align.CENTER, spacing = 0.1f)
+            c.drawText(if (final) "NİHAİ HÂL" else if (lv == 0) "YENİ" else "KADEME ${lv + 1}", x + CARD_W / 2f, top + 400f, text)
+            // Kademe noktaları: dolular eldeki kademe, açık renkli bu seçimle gelecek olan; sonuncusu nihai hâldir
             val dot = 22f; val gap = 12f
-            var dx = x + (CARD_W - (World.MAX_SKILL * dot + (World.MAX_SKILL - 1) * gap)) / 2f
-            for (m in 0 until World.MAX_SKILL) {
-                flat.color = if (m < w.skill[k]) GOLD else if (m == w.skill[k]) GOLD_LIGHT else INK
-                c.drawRect(dx, top + 404f, dx + dot, top + 404f + dot, flat)
-                if (m > w.skill[k]) { flat.color = GOLD_DARK; c.drawRect(dx, top + 404f + dot - 4f, dx + dot, top + 404f + dot, flat) }
+            var dx = x + (CARD_W - (World.MAX_POWER * dot + (World.MAX_POWER - 1) * gap)) / 2f
+            for (m in 0 until World.MAX_POWER) {
+                val last = m == World.MAX_POWER - 1
+                flat.color = if (m < lv) GOLD else if (m == lv) (if (last) SOUL else GOLD_LIGHT) else INK
+                c.drawRect(dx, top + 422f, dx + dot, top + 422f + dot, flat)
+                if (m > lv) { flat.color = if (last) SOUL_DEEP else GOLD_DARK; c.drawRect(dx, top + 422f + dot - 4f, dx + dot, top + 422f + dot, flat) }
                 dx += dot + gap
             }
             x += CARD_W + CARD_GAP
@@ -1164,12 +1288,26 @@ class GameView(ctx: Context) : View(ctx) {
         const val CARD_W = 440f
         const val CARD_H = 470f
         const val CARD_GAP = 48f
-        /** Yeteneklerin adı ve kartta yazan etkisi, World'deki yetenek sırasıyla. */
-        val SKILL_NAME = arrayOf("Keskin Kılıç", "Hızlı Savuruş", "Çevik Adımlar", "Demir Beden", "Geniş Yay", "Ruh Çağrısı", "Can Çalma", "Yenilenme")
-        val SKILL_TEXT = arrayOf(
-            "+%25 hasar", "%12 daha sık vuruş", "+%8 yürüme hızı", "+20 en yüksek can",
-            "+%12 menzil, geniş yay", "+%40 toplama menzili", "Öldürme başına +1 can", "Saniyede +0,4 can",
+        /** Saldırı yeteneklerinin adı, nihai hâlinin adı ve kartta yazanlar; World'deki yetenek sırasıyla. */
+        val POWER_NAME = arrayOf("Dönen Kılıçlar", "Ruh Küresi", "Şimşek", "Yer Sarsıntısı", "Lanet Halesi", "Savrulan Balta")
+        val POWER_FINAL = arrayOf("Kılıç Fırtınası", "Ruh Seli", "Gök Gazabı", "Deprem", "Ölüm Halesi", "Kasırga Baltası")
+        val POWER_TEXT = arrayOf(
+            "Çevrende dönen hayalet kılıç", "En yakın düşmana ruh küresi", "Düşmana yıldırım düşer",
+            "Çevrene halka hâlinde darbe", "Çevrendekilere sürekli hasar", "Gidip geri dönen balta",
         )
+        val POWER_UP_TEXT = arrayOf(
+            "Bir kılıç daha, daha çok hasar", "Bir küre daha, daha çok hasar", "Daha sık, daha çok hedef",
+            "Daha geniş halka, daha çok hasar", "Daha geniş alan, daha çok hasar", "Daha uzağa, daha çok hasar",
+        )
+        val POWER_FINAL_TEXT = arrayOf(
+            "İki halka, ters yönlere döner", "Hedefi kovalar ve patlar", "Düşmandan düşmana sıçrar",
+            "Art arda üç halka, sersemletir", "Yavaşlatır, ölenler can verir", "Üç balta sürekli döner",
+        )
+        /** Yerdeki efektlerin dikeydeki basıklığı (kuşbakışı zemine yatık görünsün). */
+        const val GROUND_SQUASH = 0.8f
+        const val ORB_FRAMES = 4
+        const val BOOM_FRAMES = 5
+        const val ZAP_FRAMES = 5
         const val BAR_SHADE = 0x40000000
         /** Göstergede bir sanat pikselinin arayüz birimi (1440p ekranda tam 3 ekran pikseli). */
         const val BAR = 2.25f
