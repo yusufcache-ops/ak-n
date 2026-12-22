@@ -1657,12 +1657,76 @@ class GameView(ctx: Context) : View(ctx) {
         }
     }
 
+    /** Tablonun üstündeki canlı katmanlar için bir kez hazırlanan görseller ve yıldızların yerleri. */
+    private var fogBmp: Bitmap? = null
+    private var fireGlow: Bitmap? = null
+    private var moonGlow: Bitmap? = null
+    private val starX = IntArray(STARS)
+    private val starY = IntArray(STARS)
+    private var starCount = 0
+
+    /** Ortası parlak, kenara doğru basamak basamak solan yuvarlak ışık (piksel tarzı: yumuşak geçiş yerine halkalar). */
+    private fun glow(size: Int, color: Int, steps: Int, peak: Int): Bitmap {
+        val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(b)
+        val p = Paint().apply { isAntiAlias = false }
+        for (j in 0 until steps) {
+            p.color = color; p.alpha = peak / steps
+            cv.drawCircle(size / 2f, size / 2f, size / 2f * (1f - j / steps.toFloat()), p)
+        }
+        return b
+    }
+
+    /** Menü katmanlarını hazırlar: sis dokusu (yatayda kusursuz tekrar eder), ateş ve ay ışığı, gökteki yıldız yerleri. */
+    private fun prepareMenu() {
+        // Sis: iki ölçekli gürültüden üç yoğunluk basamağı; üstte ve altta incelir
+        val fw = FOG_W; val fh = FOG_H
+        val px = IntArray(fw * fh)
+        fun noise(x: Float, y: Float, cell: Int, salt: Int): Float {
+            val nx = fw / cell
+            val gx = x / cell; val gy = y / (cell / 3f)
+            val x0 = floor(gx).toInt(); val y0 = floor(gy).toInt()
+            val fx = gx - x0; val fy = gy - y0
+            val sx = fx * fx * (3f - 2f * fx); val sy = fy * fy * (3f - 2f * fy)
+            fun v(ix: Int, iy: Int) = Terrain.rand(((ix % nx) + nx) % nx, iy, salt)
+            val top = v(x0, y0) + (v(x0 + 1, y0) - v(x0, y0)) * sx
+            val bot = v(x0, y0 + 1) + (v(x0 + 1, y0 + 1) - v(x0, y0 + 1)) * sx
+            return top + (bot - top) * sy
+        }
+        for (y in 0 until fh) {
+            val edge = sin(3.1416f * (y + 0.5f) / fh)
+            for (x in 0 until fw) {
+                val n = (noise(x.toFloat(), y.toFloat(), 64, 201) * 0.65f + noise(x.toFloat(), y.toFloat(), 16, 203) * 0.35f) * (0.55f + 0.45f * edge)
+                val a = if (n > 0.6f) 78 else if (n > 0.52f) 48 else if (n > 0.45f) 22 else 0
+                px[y * fw + x] = (a shl 24) or (MENU_FOG and 0x00FFFFFF)
+            }
+        }
+        fogBmp = Bitmap.createBitmap(px, fw, fh, Bitmap.Config.ARGB_8888)
+        fireGlow = glow(96, FIRE_GLOW, 5, 120)
+        moonGlow = glow(128, MOON_GLOW, 6, 90)
+        // Yıldızlar: göğün açık kalan (ağaç ya da bulut olmayan) noktalarından seçilir
+        starCount = 0
+        var k2 = 0
+        while (starCount < STARS && k2 < 4000) {
+            val x = (Terrain.rand(k2, 1, 211) * menuBg.width).toInt().coerceIn(0, menuBg.width - 1)
+            val y = (Terrain.rand(k2, 2, 213) * menuBg.height * 0.42f).toInt()
+            k2++
+            val c0 = menuBg.getPixel(x, y)
+            val r = (c0 shr 16) and 255; val g = (c0 shr 8) and 255; val bl = c0 and 255
+            if (r + g + bl !in 140..215 || bl < r + 50) continue
+            // Ayın çevresine konmaz
+            if (hypot(x - MOON_X, y - MOON_Y) < 70f) continue
+            starX[starCount] = x; starY[starCount] = y; starCount++
+        }
+    }
+
     /**
-     * Ana menünün tablosu: ekranı kaplar (oran farkı kenarlardan kırpılır, pikseller yumuşatılmaz). Üstünde canlı parçalar:
-     * kamp ateşinin titreyen alevi, yükselen kıvılcımlar ve gökte geçen yarasalar. Hepsi tablonun piksel
-     * ızgarasında, zamandan hesaplanır.
+     * Ana menünün tablosu: ekranı kaplar (oran farkı kenarlardan kırpılır, pikseller yumuşatılmaz). Üstünde canlı katmanlar:
+     * göz kırpan yıldızlar, nabız gibi atan ay halesi, geçen yarasalar, iki katman hâlinde kayan sis, ormanda ateş böcekleri,
+     * kamp ateşinin titreyen ışığı ve alevi, yükselen duman ve kıvılcımlar. Hepsi tablonun piksel ızgarasında çizilir.
      */
     private fun drawMenuScene(c: Canvas) {
+        if (fogBmp == null) prepareMenu()
         val bw = menuBg.width; val bh = menuBg.height
         // Bir tablo pikseli ekranda kaç piksel: ekranı kaplayacak en küçük oran
         val sc = maxOf(viewPxW / bw.toFloat(), viewPxH / bh.toFloat())
@@ -1674,36 +1738,113 @@ class GameView(ctx: Context) : View(ctx) {
         c.save()
         c.translate(ox, oy); c.scale(sc, sc)
         val tick = (t * 12f).toInt()
-        // Gökte ağır ağır geçen yarasalar: kanat çırpan küçük siluetler
+
+        // Yıldızlar: her biri kendi temposunda parlayıp söner
+        for (j in 0 until starCount) {
+            val tw = 0.5f + 0.5f * sin(t * (0.6f + 0.9f * Terrain.rand(j, 3, 215)) + j * 1.7f)
+            flat.color = STAR; flat.alpha = (40f + 200f * tw * tw).toInt()
+            c.drawRect(starX[j].toFloat(), starY[j].toFloat(), starX[j] + 1f, starY[j] + 1f, flat)
+            // En parlak anında artı biçiminde ışıldar
+            if (tw > 0.93f && j % 3 == 0) {
+                flat.alpha = 110
+                c.drawRect(starX[j] - 1f, starY[j].toFloat(), starX[j] + 2f, starY[j] + 1f, flat)
+                c.drawRect(starX[j].toFloat(), starY[j] - 1f, starX[j] + 1f, starY[j] + 2f, flat)
+            }
+        }
+        // Ay halesi: ağır ağır genişleyip daralır
+        val mp = 0.5f + 0.5f * sin(t * 0.5f)
+        val mr = 58f + 10f * mp
+        pixel.alpha = (120f + 100f * mp).toInt()
+        dst.set(MOON_X - mr, MOON_Y - mr, MOON_X + mr, MOON_Y + mr)
+        c.drawBitmap(moonGlow!!, null, dst, pixel)
+
+        // Yarasalar: gökte ağır ağır geçer, kanat çırpar
         flat.color = MENU_DIM; flat.alpha = 255
         for (j in 0 until 3) {
-            val sp = 5f + 2f * j
-            val x = Math.round(((j * 151f + t * sp) % (bw + 40f)) - 20f).toFloat()
-            val y = Math.round(18f + j * 13f + sin(t * 0.7f + j * 2f) * 4f).toFloat()
+            val sp = 9f + 4f * j
+            val x = Math.round(((j * 291f + t * sp) % (bw + 60f)) - 30f).toFloat()
+            val y = Math.round(34f + j * 26f + sin(t * 0.7f + j * 2f) * 8f).toFloat()
             val up = ((t * 5f + j * 0.4f).toInt() % 2 == 0)
-            c.drawRect(x - 1f, y, x + 1f, y + 1f, flat)
-            if (up) { c.drawRect(x - 3f, y - 1f, x - 1f, y, flat); c.drawRect(x + 1f, y - 1f, x + 3f, y, flat) }
-            else { c.drawRect(x - 3f, y + 1f, x - 1f, y + 2f, flat); c.drawRect(x + 1f, y + 1f, x + 3f, y + 2f, flat) }
+            c.drawRect(x - 2f, y, x + 2f, y + 2f, flat)
+            if (up) { c.drawRect(x - 6f, y - 2f, x - 2f, y, flat); c.drawRect(x + 2f, y - 2f, x + 6f, y, flat); c.drawRect(x - 8f, y - 1f, x - 6f, y + 1f, flat); c.drawRect(x + 6f, y - 1f, x + 8f, y + 1f, flat) }
+            else { c.drawRect(x - 6f, y + 1f, x - 2f, y + 3f, flat); c.drawRect(x + 2f, y + 1f, x + 6f, y + 3f, flat); c.drawRect(x - 8f, y + 3f, x - 6f, y + 5f, flat); c.drawRect(x + 6f, y + 3f, x + 8f, y + 5f, flat) }
         }
-        // Alev: tabandan yukarı daralan, her tikte değişen dil
-        for (row in 0 until 9) {
-            val wide = (4.5f - row * 0.5f) * (0.7f + 0.5f * Terrain.rand(tick, row, 153))
-            val sway = (Terrain.rand(tick / 2, row, 155) - 0.5f) * row * 0.5f
-            flat.color = if (row < 3) FIRE_CORE else if (row < 6) FIRE_MID else FIRE_TIP
-            flat.alpha = 255 - row * 14
+
+        // Sis: arkadaki katman vadide (ateşin solunda kalır), öndeki katman en altta; farklı hızlarda kayar
+        val fog = fogBmp!!
+        for (layer in 0..1) {
+            val sp = if (layer == 0) 5f else 11f
+            val fy = if (layer == 0) 214f else 292f
+            // Tam sayı genişlik: yan yana gelen dokular arasında boşluk ya da çizgi kalmaz
+            val zoomF = if (layer == 0) 1.5f else 2f
+            val fwz = FOG_W * zoomF; val fhz = FOG_H * zoomF
+            pixel.alpha = if (layer == 0) 200 else 150
+            c.save()
+            if (layer == 0) c.clipRect(0f, 0f, FIRE_X - 60f, bh.toFloat())
+            var x = -Math.round((t * sp) % fwz).toFloat()
+            while (x < bw) {
+                dst.set(x, fy, x + fwz, fy + fhz)
+                c.drawBitmap(fog, null, dst, pixel)
+                x += fwz
+            }
+            c.restore()
+        }
+
+        // Ateş böcekleri: soldaki karanlık ormanda gezinir, yanıp söner
+        for (j in 0 until FIREFLIES) {
+            val bx = 250f + Terrain.rand(j, 5, 217) * 230f + sin(t * (0.21f + 0.05f * j) + j) * 26f
+            val by = 196f + Terrain.rand(j, 6, 219) * 90f + sin(t * (0.33f + 0.04f * j) + j * 2.3f) * 12f
+            val bl = 0.5f + 0.5f * sin(t * (1.1f + 0.3f * (j % 4)) + j * 1.3f)
+            if (bl < 0.35f) continue
+            val fx = Math.round(bx).toFloat(); val fy2 = Math.round(by).toFloat()
+            flat.color = FIREFLY; flat.alpha = (bl * 70f).toInt()
+            c.drawRect(fx - 1f, fy2 - 1f, fx + 2f, fy2 + 2f, flat)
+            flat.alpha = (bl * 255f).toInt()
+            c.drawRect(fx, fy2, fx + 1f, fy2 + 1f, flat)
+        }
+
+        // Ateşin ışığı: çevresini ısıtan, titreyen hale
+        val fl = 0.72f + 0.28f * Terrain.rand(tick, 3, 151)
+        val gr = 44f * (0.94f + 0.06f * fl)
+        pixel.alpha = (255f * fl).toInt()
+        dst.set(FIRE_X - gr * 1.3f, FIRE_Y - 14f - gr * 0.8f, FIRE_X + gr * 1.3f, FIRE_Y - 14f + gr * 0.8f)
+        c.drawBitmap(fireGlow!!, null, dst, pixel)
+        pixel.alpha = 255
+
+        // Duman: alevin üstünden kıvrılarak yükselir, genişleyip dağılır
+        for (j in 0 until 7) {
+            val sp = 0.09f + 0.012f * (j % 3)
+            val ph = (t * sp + j * 0.143f) % 1f
+            val x = FIRE_X + 2f + sin(ph * 5.5f + j) * (3f + 9f * ph) + 14f * ph * ph
+            val y = FIRE_Y - 30f - ph * 96f
+            val r = Math.round(2f + 4f * ph).toFloat()
+            flat.color = SMOKE; flat.alpha = ((if (ph < 0.15f) ph / 0.15f else 1f - ph) * 70f).toInt()
+            val sx = Math.round(x).toFloat(); val sy = Math.round(y).toFloat()
+            c.drawRect(sx - r, sy - r / 2f, sx + r, sy + r / 2f, flat)
+            c.drawRect(sx - r / 2f, sy - r, sx + r / 2f, sy + r, flat)
+        }
+        // Alev: tabandan yukarı daralan, her tikte değişen diller (tablodaki alevin üstüne biner)
+        for (row in 0 until 22) {
+            val f = row / 22f
+            val wide = (11f * (1f - f) * (1f - f * 0.3f)) * (0.65f + 0.55f * Terrain.rand(tick, row, 153))
+            val sway = (Terrain.rand(tick / 2, row / 3, 155) - 0.5f) * row * 0.45f
+            flat.color = if (f < 0.3f) FIRE_CORE else if (f < 0.62f) FIRE_MID else FIRE_TIP
+            flat.alpha = (255f - f * 120f).toInt()
             val y = Math.round(FIRE_Y - row).toFloat()
-            c.drawRect(Math.round(FIRE_X + sway - wide / 2f).toFloat(), y - 1f, Math.round(FIRE_X + sway + wide / 2f).toFloat().coerceAtLeast(Math.round(FIRE_X + sway - wide / 2f) + 1f), y, flat)
+            val l0 = Math.round(FIRE_X + sway - wide / 2f).toFloat()
+            c.drawRect(l0, y - 1f, maxOf(l0 + 1f, Math.round(FIRE_X + sway + wide / 2f).toFloat()), y, flat)
         }
         // Kıvılcımlar: alevden kopup savrularak yükselir, soğuyup söner
-        for (j in 0 until 10) {
-            val sp = 0.22f + 0.05f * (j % 4)
+        for (j in 0 until 16) {
+            val sp = 0.2f + 0.05f * (j % 4)
             val ph = (t * sp + j * 0.31f) % 1f
             val lap = (t * sp + j * 0.31f).toInt()
-            val x = FIRE_X + (Terrain.rand(j, lap, 157) - 0.5f) * 8f + sin(ph * 7f + j) * (2f + 5f * ph)
-            val y = FIRE_Y - 6f - ph * (26f + 22f * Terrain.rand(j, lap, 159))
+            val x = FIRE_X + (Terrain.rand(j, lap, 157) - 0.5f) * 14f + sin(ph * 7f + j) * (3f + 10f * ph)
+            val y = FIRE_Y - 12f - ph * (50f + 46f * Terrain.rand(j, lap, 159))
             flat.color = if (ph < 0.35f) FIRE_CORE else if (ph < 0.7f) FIRE_MID else FIRE_TIP
             flat.alpha = if (ph > 0.6f) ((1f - ph) / 0.4f * 255f).toInt() else 255
-            c.drawRect(Math.round(x).toFloat(), Math.round(y).toFloat(), Math.round(x) + 1f, Math.round(y) + 1f, flat)
+            val sz = if (ph < 0.3f && j % 3 == 0) 2f else 1f
+            c.drawRect(Math.round(x).toFloat(), Math.round(y).toFloat(), Math.round(x) + sz, Math.round(y) + sz, flat)
         }
         c.restore()
         flat.alpha = 255
@@ -1910,8 +2051,21 @@ class GameView(ctx: Context) : View(ctx) {
         const val FIRE_CORE = 0xFFFFF2B0.toInt()
         const val FIRE_MID = 0xFFFFA63A.toInt()
         const val FIRE_TIP = 0xFFE0481E.toInt()
-        const val FIRE_X = 274f
-        const val FIRE_Y = 135f
+        const val FIRE_X = 540f
+        const val FIRE_Y = 286f
+        /** Tablodaki ayın merkezi; sis dokusunun boyutu; yıldız ve ateş böceği sayıları; katmanların renkleri. */
+        const val MOON_X = 527f
+        const val MOON_Y = 78f
+        const val FOG_W = 256
+        const val FOG_H = 40
+        const val STARS = 46
+        const val FIREFLIES = 9
+        const val MENU_FOG = 0xFFA9C2E6.toInt()
+        const val FIRE_GLOW = 0xFFFF8A2E.toInt()
+        const val MOON_GLOW = 0xFFBFDCFF.toInt()
+        const val STAR = 0xFFE4F0FF.toInt()
+        const val FIREFLY = 0xFFD8F27A.toInt()
+        const val SMOKE = 0xFF8FA3C0.toInt()
 
         // Atlaslar: hücre boyutu, ayakların hücredeki yeri (sanat pikseli) ve kare sayıları
         const val CELL = 80

@@ -1,3 +1,4 @@
-Yeni müzikler.
+Ana menü yenilendi.
 
-- Menü ve oyun müziği yenilendi: gerçek çalgı sesleriyle karanlık ortaçağ parçaları
+- Menü tablosu iki kat ayrıntılı yeniden çizildi
+- Sahne canlandı: göz kırpan yıldızlar, ay halesi, yarasalar, kayan sis, ateş böcekleri, titreyen ateş, duman ve kıvılcımlar
