@@ -1,5 +1,6 @@
-Yeni animasyonlar ve kısa kılıç menzili.
+Animasyonlar tamamlandı.
 
-- İskelet, hortlak ve hayalet artık saldırırken animasyon oynatıyor: hasar değince değil, vuruş anında gelir
-- Hayalet ölürken sise dönüşerek dağılır
-- Kahraman artık uzaktan vurmuyor: kılıç menzili kısaldı
+- Yaratıklar artık sekiz yöne bakıyor: çapraz yürüyüş ve çapraz saldırı animasyonları
+- Yaratıklar ve kahraman baktıkları yöne doğru düşerek ölüyor
+- Kahraman, Ölüm Şövalyesi ve Mezar Devi darbe yiyince sarsılıyor
+- Menzilde bekleyen okçu ve büyücü nefes alıyor

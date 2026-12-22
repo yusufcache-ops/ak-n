@@ -179,6 +179,10 @@ class World(seed: Long = System.nanoTime()) {
     val eshock = FloatArray(MAX_ENEMIES)
     /** Yaratığın doğduğu andaki canı (can çubukları için). */
     val emax = FloatArray(MAX_ENEMIES)
+    /** Ölürken baktığı yön (sekiz yön; ölüm animasyonu o yöne düşer). */
+    val edir = IntArray(MAX_ENEMIES)
+    /** Kılıç ya da patlama yiyince kısa süre sarsılır (yalnızca sarsılma animasyonu olan türlerde görünür). */
+    val ehurt = FloatArray(MAX_ENEMIES)
     /** Zehrin kalan süresi (saniye); 0 ise yaratık zehirli değildir. */
     val epoison = FloatArray(MAX_ENEMIES)
 
@@ -532,7 +536,7 @@ class World(seed: Long = System.nanoTime()) {
         eattack[i] = NO_ATTACK
         emove[i] = false
         evx[i] = 0f; evy[i] = 0f
-        estun[i] = 0f; eshock[i] = 0f; epoison[i] = 0f
+        estun[i] = 0f; eshock[i] = 0f; epoison[i] = 0f; ehurt[i] = 0f; edir[i] = 2
         enemyCount++
         return i
     }
@@ -544,7 +548,7 @@ class World(seed: Long = System.nanoTime()) {
         edying[i] = edying[last]; ephase[i] = ephase[last]
         etimer[i] = etimer[last]; eattack[i] = eattack[last]; emove[i] = emove[last]
         evx[i] = evx[last]; evy[i] = evy[last]
-        estun[i] = estun[last]; eshock[i] = eshock[last]; epoison[i] = epoison[last]
+        estun[i] = estun[last]; eshock[i] = eshock[last]; epoison[i] = epoison[last]; ehurt[i] = ehurt[last]; edir[i] = edir[last]
         enemyCount = last
     }
 
@@ -566,6 +570,7 @@ class World(seed: Long = System.nanoTime()) {
             if (etimer[i] > 0f) etimer[i] -= dt
             if (eshock[i] > 0f) eshock[i] -= dt
             if (epoison[i] > 0f) epoison[i] -= dt
+            if (ehurt[i] > 0f) ehurt[i] -= dt
             emove[i] = false
             // Sersemleyen kıpırdayamaz
             if (estun[i] > 0f) { estun[i] -= dt; i++; continue }
@@ -885,6 +890,7 @@ class World(seed: Long = System.nanoTime()) {
         ehp[i] -= dmg
         if (ehp[i] <= 0f) {
             edying[i] = DYING_TIME
+            edir[i] = dir8(hero.x - ex[i], hero.y - ey[i])
             kills++
             // Can Çalma: her öldürme biraz can verir
             if (skill[SKILL_LIFESTEAL] > 0) hero.hp = min(maxHp, hero.hp + skill[SKILL_LIFESTEAL])
@@ -892,6 +898,7 @@ class World(seed: Long = System.nanoTime()) {
             if (epoison[i] > 0f) plague(i)
             return true
         }
+        if (knock > 0f) ehurt[i] = ENEMY_HURT
         if (knock > 0f && etype[i] != BOSS && etype[i] != GIANT) {
             val dx = ex[i] - fromX; val dy = ey[i] - fromY
             val d = hypot(dx, dy)
@@ -1022,6 +1029,7 @@ class World(seed: Long = System.nanoTime()) {
         const val HERO_HP = 100f
         const val INVULN_TIME = 0.5f
         const val HURT_TIME = 0.25f
+        const val ENEMY_HURT = 0.24f
         const val DEATH_DELAY = 1.4f
 
         const val ATTACK_INTERVAL = 0.6f

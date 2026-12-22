@@ -110,6 +110,10 @@ class GameView(ctx: Context) : View(ctx) {
     private lateinit var heroWalk: Bitmap
     private lateinit var heroAttack: Bitmap
     private lateinit var heroDeath: Bitmap
+    private lateinit var heroHurt: Bitmap
+    /** Menzilde bekleyenlerin (okçu, büyücü) nefes alma ve ağır yaratıkların (boss, dev) sarsılma atlasları. */
+    private lateinit var enemyIdle: Array<Bitmap?>
+    private lateinit var enemyHurt: Array<Bitmap?>
     private lateinit var spark: Bitmap
     private lateinit var skull: Bitmap
     // Canavarlar (PixelLab), World'deki tür sırasıyla: yürüyüş atlası satır = yön (World.dir4 sırası);
@@ -169,6 +173,9 @@ class GameView(ctx: Context) : View(ctx) {
         heroWalk = raw(R.drawable.hero_walk)
         heroAttack = raw(R.drawable.hero_attack)
         heroDeath = raw(R.drawable.hero_death)
+        heroHurt = raw(R.drawable.hero_hurt)
+        enemyIdle = arrayOf(null, null, null, raw(R.drawable.archer_idle), raw(R.drawable.mage_idle), null, null, null, null)
+        enemyHurt = arrayOf(null, null, null, null, null, raw(R.drawable.boss_hurt), null, null, raw(R.drawable.giant_hurt))
         spark = raw(R.drawable.px_spark)
         skull = raw(R.drawable.px_skull)
         enemyWalk = arrayOf(
@@ -865,7 +872,7 @@ class GameView(ctx: Context) : View(ctx) {
             if (death != null) {
                 // Düşme karelerini oynat, son karede kal, sonunda sol
                 pixel.alpha = (d / FADE_TIME * 255f).toInt().coerceIn(0, 255)
-                drawCell(c, death, minOf(ENEMY_DEATH_FRAMES[type] - 1, (elapsed / ENEMY_DEATH_FRAME).toInt()), 0, x, y, ENEMY_CELL[type], ENEMY_FOOT_Y[type])
+                drawCell(c, death, minOf(ENEMY_DEATH_FRAMES[type] - 1, (elapsed / ENEMY_DEATH_FRAME).toInt()), w.edir[i], x, y, ENEMY_CELL[type], ENEMY_FOOT_Y[type])
             } else if (type == World.BAT) {
                 // Yarasa: düşerek kaybolur
                 pixel.alpha = (d / World.DYING_TIME * 255f).toInt().coerceIn(0, 255)
@@ -1061,7 +1068,7 @@ class GameView(ctx: Context) : View(ctx) {
         val y = w.ey[i] - top
         val type = w.etype[i]
         // Kahramana doğru yürür: baktığı yön ona göre seçilir
-        val row = World.dir4(w.hero.x - w.ex[i], w.hero.y - w.ey[i])
+        val row = World.dir8(w.hero.x - w.ex[i], w.hero.y - w.ey[i])
         val r = World.TYPES[type].radius
         fill.color = SHADOW
         c.drawOval(x - r, y - r * 0.36f, x + r, y + r * 0.36f, fill)
@@ -1084,9 +1091,16 @@ class GameView(ctx: Context) : View(ctx) {
             val frames = ENEMY_ATTACK_FRAMES[type]
             val col = minOf(frames - 1, (w.eattack[i] / anim * frames).toInt())
             drawCell(c, enemyAttack[type]!!, col, row, x, y, ENEMY_CELL[type], ENEMY_FOOT_Y[type])
+        } else if (enemyHurt[type] != null && w.ehurt[i] > 0f) {
+            // Darbe yiyen ağır yaratık sarsılır
+            val col = minOf(HURT_FRAMES - 1, ((World.ENEMY_HURT - w.ehurt[i]) / World.ENEMY_HURT * HURT_FRAMES).toInt())
+            drawCell(c, enemyHurt[type]!!, col, row, x, y, ENEMY_CELL[type], ENEMY_FOOT_Y[type])
+        } else if (enemyIdle[type] != null && !w.emove[i]) {
+            // Menzilde bekleyen okçu ve büyücü nefes alır
+            drawCell(c, enemyIdle[type]!!, ((w.time / IDLE_FRAME + w.ephase[i] * IDLE_FRAMES).toInt()) % IDLE_FRAMES, row, x, y, ENEMY_CELL[type], ENEMY_FOOT_Y[type])
         } else {
             val n = ENEMY_FRAMES[type]
-            // Duran (menzilde bekleyen okçu, büyücü) adım atmaz; hayalet hep süzülür
+            // Hayalet hep süzülür; duran diğerleri adım atmaz
             val col = if (w.emove[i] || type == World.WRAITH) ((w.time / ENEMY_FRAME[type] + w.ephase[i] * n).toInt()) % n else 0
             drawCell(c, enemyWalk[type], col, row, x, y, ENEMY_CELL[type], ENEMY_FOOT_Y[type])
         }
@@ -1128,8 +1142,10 @@ class GameView(ctx: Context) : View(ctx) {
         var row = h.dir
         val col: Int
         when {
-            h.dead -> { atlas = heroDeath; row = 0; col = minOf(DEATH_FRAMES - 1, (h.deadTime / DEATH_FRAME).toInt()) }
+            h.dead -> { atlas = heroDeath; col = minOf(DEATH_FRAMES - 1, (h.deadTime / DEATH_FRAME).toInt()) }
             h.attackTime < World.ATTACK_ANIM -> { atlas = heroAttack; col = minOf(ATTACK_FRAMES - 1, (h.attackTime / World.ATTACK_ANIM * ATTACK_FRAMES).toInt()) }
+            // Darbe yiyince sarsılır (savururken kesilmez)
+            h.hurtTime > 0f -> { atlas = heroHurt; col = minOf(HURT_FRAMES - 1, ((World.HURT_TIME - h.hurtTime) / World.HURT_TIME * HURT_FRAMES).toInt()) }
             h.moving -> { atlas = heroWalk; col = (h.walkTime / WALK_FRAME).toInt() % WALK_FRAMES }
             else -> { atlas = heroIdle; col = (world.time / IDLE_FRAME).toInt() % IDLE_FRAMES }
         }
@@ -2072,6 +2088,7 @@ class GameView(ctx: Context) : View(ctx) {
         const val FOOT_X = 40
         const val FOOT_Y = 62
         const val IDLE_FRAMES = 4
+        const val HURT_FRAMES = 4
         const val WALK_FRAMES = 6
         const val ATTACK_FRAMES = 6
         const val DEATH_FRAMES = 7

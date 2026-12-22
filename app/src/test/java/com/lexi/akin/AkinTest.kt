@@ -739,6 +739,24 @@ class AkinTest {
         f.setFloat(late, 1e6f); assertEquals(World.SPAWN_MIN, late.spawnInterval(), 0f)
     }
 
+    @Test fun olenBaktigiYoneDuserDarbeYiyenSarsilir() {
+        val w = World(5L)
+        w.hero.invuln = 1e9f; w.hero.cooldown = 1e9f
+        // Kahramanın doğusundaki iskelet batıya (kahramana) bakarak ölür; kuzeydoğusundaki güneybatıya
+        val e = still(w, World.SKELETON, 80f, 0f); val ne = still(w, World.SKELETON, 60f, -60f)
+        val giant = still(w, World.GIANT, -400f, 0f)
+        w.hero.cooldown = 0f
+        repeat(14) { w.update(1f / 60f) }
+        assertTrue(w.edying[e] > 0f)
+        assertEquals(World.dir8(-1f, 0f), w.edir[e])
+        // Dev ölmez ama kılıç yiyince sarsılır; zehir ve aura gibi sürekli hasarlar sarsmaz
+        w.ex[ne] = 5000f; w.ex[giant] = -90f
+        w.hero.cooldown = 0f
+        repeat(14) { w.update(1f / 60f) }
+        assertTrue(w.ehurt[giant] > 0f)
+        assertTrue(w.edying[giant] <= 0f)
+    }
+
     @Test fun auraIcindekilereHasarVerirCanCeker() {
         val w = powerWorld(World.AURA, 1)
         w.hero.invuln = 0f   // can dolu değilken çekilen can görünür
