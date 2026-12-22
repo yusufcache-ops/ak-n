@@ -1,4 +1,5 @@
-Ana menü yenilendi.
+Yeni animasyonlar ve kısa kılıç menzili.
 
-- Menü tablosu iki kat ayrıntılı yeniden çizildi
-- Sahne canlandı: göz kırpan yıldızlar, ay halesi, yarasalar, kayan sis, ateş böcekleri, titreyen ateş, duman ve kıvılcımlar
+- İskelet, hortlak ve hayalet artık saldırırken animasyon oynatıyor: hasar değince değil, vuruş anında gelir
+- Hayalet ölürken sise dönüşerek dağılır
+- Kahraman artık uzaktan vurmuyor: kılıç menzili kısaldı

@@ -178,11 +178,11 @@ class GameView(ctx: Context) : View(ctx) {
             raw(R.drawable.px_bat), raw(R.drawable.wolf_walk), raw(R.drawable.giant_walk),
         )
         enemyDeath = arrayOf(
-            raw(R.drawable.skeleton_death), raw(R.drawable.ghoul_death), null,
+            raw(R.drawable.skeleton_death), raw(R.drawable.ghoul_death), raw(R.drawable.wraith_death),
             raw(R.drawable.archer_death), raw(R.drawable.mage_death), raw(R.drawable.boss_death),
             null, raw(R.drawable.wolf_death), raw(R.drawable.giant_death),
         )
-        enemyAttack = arrayOf(null, null, null, raw(R.drawable.archer_attack), raw(R.drawable.mage_attack), raw(R.drawable.boss_attack),
+        enemyAttack = arrayOf(raw(R.drawable.skeleton_attack), raw(R.drawable.ghoul_attack), raw(R.drawable.wraith_attack), raw(R.drawable.archer_attack), raw(R.drawable.mage_attack), raw(R.drawable.boss_attack),
             null, raw(R.drawable.wolf_attack), raw(R.drawable.giant_attack))
         soul = raw(R.drawable.px_soul)
         coin = raw(R.drawable.px_coin)
@@ -2087,9 +2087,9 @@ class GameView(ctx: Context) : View(ctx) {
         val ENEMY_CELL = intArrayOf(80, 80, 80, 80, 80, 144, 0, 80, 100)
         val ENEMY_FOOT_Y = intArrayOf(62, 62, 62, 62, 62, 118, 0, 64, 85)
         /** Saldırı atlasındaki kare sayısı, türe göre (yakın dövüşçülerin yok). */
-        val ENEMY_ATTACK_FRAMES = intArrayOf(0, 0, 0, 9, 9, 8, 0, 9, 9)
+        val ENEMY_ATTACK_FRAMES = intArrayOf(9, 9, 9, 9, 9, 8, 0, 9, 9)
         /** Ölüm atlasındaki kare sayısı, türe göre (hayaletin ve yarasanın yok). */
-        val ENEMY_DEATH_FRAMES = intArrayOf(7, 7, 0, 7, 7, 7, 0, 9, 9)
+        val ENEMY_DEATH_FRAMES = intArrayOf(7, 7, 9, 7, 7, 7, 0, 9, 9)
         const val BAT_FRAMES = 4
         /** Yarasanın yerden yüksekliği (sanat pikseli). */
         const val BAT_LIFT = 22

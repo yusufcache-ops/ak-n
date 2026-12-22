@@ -1030,7 +1030,7 @@ class World(seed: Long = System.nanoTime()) {
         /** Savurmanın başından kılıcın değdiği ana kadar geçen süre. */
         const val HIT_DELAY = 0.15f
         /** Kahramanın merkezinden canavarın kenarına en fazla uzaklık. */
-        const val ATTACK_RANGE = 150f
+        const val ATTACK_RANGE = 100f
         /** Yayın yarı açısı 75 derece. */
         const val ATTACK_ARC_COS = 0.2588f
         const val ATTACK_DAMAGE = 10f
@@ -1239,11 +1239,11 @@ class World(seed: Long = System.nanoTime()) {
         const val WOLF = 7
         const val GIANT = 8
         /** Saldırı animasyonunun süresi ve vuruşun/atışın anı, türe göre (0 = animasyonsuz, değerek vurur). */
-        val ATTACK_TIME = floatArrayOf(0f, 0f, 0f, SHOT_ANIM, SHOT_ANIM, BOSS_ATTACK_ANIM, 0f, 0.45f, 0.9f)
-        val ATTACK_HIT = floatArrayOf(0f, 0f, 0f, SHOT_RELEASE, SHOT_RELEASE, BOSS_HIT_DELAY, 0f, 0.22f, 0.55f)
+        val ATTACK_TIME = floatArrayOf(0.5f, 0.6f, 0.5f, SHOT_ANIM, SHOT_ANIM, BOSS_ATTACK_ANIM, 0f, 0.45f, 0.9f)
+        val ATTACK_HIT = floatArrayOf(0.28f, 0.34f, 0.26f, SHOT_RELEASE, SHOT_RELEASE, BOSS_HIT_DELAY, 0f, 0.22f, 0.55f)
         /** Savurarak vuranların uzanma mesafesi (gövdenin ötesine) ve iki vuruş arasındaki süre. */
-        val ATTACK_REACH = floatArrayOf(0f, 0f, 0f, 0f, 0f, BOSS_REACH, 0f, 22f, 50f)
-        val ATTACK_EVERY = floatArrayOf(0f, 0f, 0f, 0f, 0f, BOSS_ATTACK_INTERVAL, 0f, 0.95f, 2.1f)
+        val ATTACK_REACH = floatArrayOf(18f, 22f, 18f, 0f, 0f, BOSS_REACH, 0f, 22f, 50f)
+        val ATTACK_EVERY = floatArrayOf(0.95f, 1.25f, 1.0f, 0f, 0f, BOSS_ATTACK_INTERVAL, 0f, 0.95f, 2.1f)
         val TYPES = arrayOf(
             EnemyType(speed = 150f, hp = 10f, damage = 8f, radius = 22f),   // iskelet: zayıf, kalabalık
             EnemyType(speed = 95f, hp = 30f, damage = 14f, radius = 28f),   // hortlak: yavaş, dayanıklı, üç vuruşta ölür

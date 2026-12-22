@@ -140,10 +140,11 @@ class AkinTest {
         while (w.hero.hitPending && guard++ < 100) { val x = w.ex[0]; w.update(0.01f); if (!w.hero.hitPending) assertTrue(w.ex[0] > x + World.KNOCKBACK - 5f) }
         assertEquals(0, w.kills)
         assertEquals(20f, w.ehp[0], 0.001f)
-        w.hero.cooldown = 0f
+        // Geri savrulan hortlak kılıç menzilinin dışına düşer: her vuruştan önce yeniden yaklaştırılır
+        w.ex[0] = 100f; w.hero.cooldown = 0f
         swing(w)
         assertEquals(0, w.kills)
-        w.hero.cooldown = 0f
+        w.ex[0] = 100f; w.hero.cooldown = 0f
         swing(w)
         assertEquals(1, w.kills)
     }
@@ -159,7 +160,11 @@ class AkinTest {
         val w = World(1)
         w.hero.cooldown = 1e9f // vurmasın: yalnız hasarı deniyoruz
         w.addEnemy(World.SKELETON, 10f, 0f)
+        // İskelet kılıcını savurur: hasar değdiği anda değil, vuruş anında gelir
         w.update(0.016f)
+        assertEquals(World.HERO_HP, w.hero.hp, 0f)
+        assertTrue(w.eattack[0] < World.ATTACK_TIME[World.SKELETON])
+        repeat(20) { w.update(0.016f) }
         assertEquals(World.HERO_HP - 8f, w.hero.hp, 0.001f)
         // Korunma süresinde yeniden hasar almaz
         w.update(0.016f)
