@@ -1,5 +1,5 @@
-Yeni arayüz ve kalıcı yükseltmeler.
+Oyun içi göstergeler de taş ve demir oldu.
 
-- Bütün pencereler, düğmeler ve oyun içi gösterge yenilendi: oyma taş ve demir
-- Yükseltmeler açıldı: toplanan sikkeler kalıcı cüzdana gider; can, zırh, hız ve saldırı 10 kademe yükseltilir
-- Yetenek kartlarındaki yazılar artık karta sığıyor
+- Joystick: yarı saydam demir halka, basınca parlayan altın göbek
+- Süre üst ortada taş levhada
+- Sikke ve öldürme sayaçları tek levhada

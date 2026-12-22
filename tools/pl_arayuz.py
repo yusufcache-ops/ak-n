@@ -29,6 +29,8 @@ for ad, (x, y, w, h) in PARCA.items():
     for j in range(h):
         for i in range(w): px[i, j] = koyu(px[i, j])
     if ad == 'avatar':
+        # Yüzsüz hâli de saklanır: joystick'in tabanı ve topuzu aynı çerçevedir
+        im.save(os.path.join(OUT, 'ui_ring.png'))
         # İçteki taş daire: merkezden taşan taş pikselleri. Oraya kahramanın yüzü gelir.
         hp = ham.load()
         ic = set(); kuyruk = [(w // 2, h // 2)]

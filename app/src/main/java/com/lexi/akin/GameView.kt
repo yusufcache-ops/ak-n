@@ -133,6 +133,8 @@ class GameView(ctx: Context) : View(ctx) {
     private lateinit var uiKnob: Bitmap
     private lateinit var uiToggle: Bitmap
     private lateinit var uiDot: Bitmap
+    private lateinit var uiRing: Bitmap
+    private lateinit var uiTitle: Bitmap
     /** Menzilde bekleyenlerin (okçu, büyücü) nefes alma ve ağır yaratıkların (boss, dev) sarsılma atlasları. */
     private lateinit var enemyIdle: Array<Bitmap?>
     private lateinit var enemyHurt: Array<Bitmap?>
@@ -200,6 +202,7 @@ class GameView(ctx: Context) : View(ctx) {
         uiSlot = raw(R.drawable.ui_slot); uiClose = raw(R.drawable.ui_close); uiAvatar = raw(R.drawable.ui_avatar)
         uiBar1 = raw(R.drawable.ui_bar1); uiBar2 = raw(R.drawable.ui_bar2); uiKnob = raw(R.drawable.ui_knob)
         uiToggle = raw(R.drawable.ui_toggle); uiDot = raw(R.drawable.ui_dot)
+        uiRing = raw(R.drawable.ui_ring); uiTitle = raw(R.drawable.ui_title)
         upIcons = arrayOf(raw(R.drawable.up_0), raw(R.drawable.up_1), raw(R.drawable.up_2), raw(R.drawable.up_3))
         enemyIdle = arrayOf(null, null, null, raw(R.drawable.archer_idle), raw(R.drawable.mage_idle), null, null, null, null)
         enemyHurt = arrayOf(null, null, null, null, null, raw(R.drawable.boss_hurt), null, null, raw(R.drawable.giant_hurt))
@@ -1532,9 +1535,11 @@ class GameView(ctx: Context) : View(ctx) {
             shadowText(c, fpsText, pl + 8f, gy + uiAvatar.height * av + 34f, 2f)
         }
 
-        // Süre (üst orta)
-        font(pxBold, 64f, CREAM, Paint.Align.CENTER, spacing = 0.04f)
-        shadowText(c, timeText, viewW / 2f, 112f, 4f)
+        // Süre (üst orta): taş bir levhanın içinde
+        pixel.alpha = 255
+        nine(c, uiTitle, viewW / 2f - 150f, 44f, viewW / 2f + 150f, 148f, 14, 2.6f)
+        font(pxBold, 56f, CREAM, Paint.Align.CENTER, spacing = 0.04f)
+        c.drawText(timeText, viewW / 2f, 116f, text)
 
         // Duraklat düğmesi (sağ üst)
         pauseBtn.set(viewW - padR - 108f, 50f, viewW - padR, 158f)
@@ -1545,16 +1550,21 @@ class GameView(ctx: Context) : View(ctx) {
         c.drawRect(bx - 21f, by - 21f, bx - 6f, by + 21f, flat)
         c.drawRect(bx + 6f, by - 21f, bx + 21f, by + 21f, flat)
 
-        // Öldürme ve sikke sayısı (duraklat düğmesinin solunda)
-        font(pxMed, 44f, CREAM, Paint.Align.RIGHT)
-        var cx = pauseBtn.left - 40f
-        shadowText(c, killsText, cx, by + 15f, 3f)
-        cx -= text.measureText(killsText) + 12f
-        icon(c, skull, cx - 44f, by - 27f, 54f)
-        cx -= 44f + 36f
-        shadowText(c, coinsText, cx, by + 15f, 3f)
-        cx -= text.measureText(coinsText) + 12f
-        icon(c, coin, cx - 54f, by - 27f, 54f)
+        // Öldürme ve sikke sayısı (duraklat düğmesinin solunda): tek bir taş levhada yan yana
+        font(pxMed, 40f, CREAM, Paint.Align.RIGHT)
+        val kw = text.measureText(killsText); val cw = text.measureText(coinsText)
+        val plateR = pauseBtn.left - 22f
+        val plateL = plateR - (34f + 48f + 10f + cw + 34f + 46f + 10f + kw + 34f)
+        pixel.alpha = 255
+        nine(c, uiBtn2, plateL, pauseBtn.top + 6f, plateR, pauseBtn.bottom - 6f, 12, 2.4f)
+        var cx = plateR - 34f
+        c.drawText(killsText, cx, by + 14f, text)
+        cx -= kw + 10f
+        icon(c, skull, cx - 40f, by - 24f, 48f)
+        cx -= 46f + 34f
+        c.drawText(coinsText, cx, by + 14f, text)
+        cx -= cw + 10f
+        icon(c, coin, cx - 48f, by - 24f, 48f)
 
         if (Updater.state is UpdateState.Available) {
             font(pxMed, 28f, GOLD, Paint.Align.RIGHT)
@@ -1565,23 +1575,23 @@ class GameView(ctx: Context) : View(ctx) {
         val ox = stick.centerX; val oy = stick.centerY
         val kx = ox + stick.x * STICK_TRAVEL
         val ky = oy + stick.y * STICK_TRAVEL
-        fill.color = STICK_FILL
-        c.drawCircle(ox, oy, STICK_BASE, fill)
-        line.color = STICK_RING; line.strokeWidth = 4f
-        c.drawCircle(ox, oy, STICK_BASE - 2f, line)
+        // Taban: yarı saydam demir halka (arkası görünsün), topuz: aynı halkanın küçüğü, ortası altın
+        pixel.colorFilter = null; pixel.alpha = 150
+        val br = STICK_BASE + 14f
+        dst.set(ox - br, oy - br * uiRing.height / uiRing.width, ox + br, oy + br * uiRing.height / uiRing.width)
+        c.drawBitmap(uiRing, null, dst, pixel)
         fill.color = SHADOW
         c.drawCircle(kx, ky + 8f, STICK_KNOB, fill)
-        fill.color = INK
-        c.drawCircle(kx, ky, STICK_KNOB, fill)
-        // Üstten ışık: açık tonlu dairenin üstüne, aynı dairenin içinde kalan biraz aşağı kaymış asıl renk
-        knobClip.rewind()
-        knobClip.addCircle(kx, ky, STICK_KNOB - 4f, Path.Direction.CW)
-        c.save()
-        c.clipPath(knobClip)
-        c.drawColor(GOLD_LIGHT)
-        fill.color = GOLD
-        c.drawCircle(kx, ky + 8f, STICK_KNOB - 4f, fill)
-        c.restore()
+        pixel.alpha = 255
+        val kr = STICK_KNOB + 12f
+        dst.set(kx - kr, ky - kr * uiRing.height / uiRing.width, kx + kr, ky + kr * uiRing.height / uiRing.width)
+        c.drawBitmap(uiRing, null, dst, pixel)
+        // Topuzun göbeği: basılıyken parlar
+        val on = stickPointer != -1
+        flat.color = if (on) GOLD_LIGHT else GOLD
+        c.drawRect(kx - 15f, ky - 9f, kx + 15f, ky + 9f, flat); c.drawRect(kx - 9f, ky - 15f, kx + 9f, ky + 15f, flat)
+        flat.color = GOLD_DARK
+        c.drawRect(kx - 9f, ky + 9f, kx + 9f, ky + 15f, flat)
     }
 
     /** Can, süre ve öldürme yazıları: yalnız değer değişince yeniden üretilir. */
