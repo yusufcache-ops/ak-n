@@ -1,6 +1,3 @@
-Arayüz canlandı.
+Yeni yazı tipi.
 
-- Seviye atlayınca kartlar sırayla gelir; seçilen kart parlar
-- Düğmeler basınca çöker, parmak kalkınca çalışır
-- Pencereler ve ana menü animasyonla açılır
-- Oyun bitti sayıları sayarak çıkar; can çubuğu, sayaçlar ve joystick tepki verir
+- Bütün yazılar Jersey 15 oldu: rakamlar net, 5 ve 7 artık karışmıyor

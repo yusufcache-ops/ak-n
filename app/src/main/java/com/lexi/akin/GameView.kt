@@ -269,10 +269,10 @@ class GameView(ctx: Context) : View(ctx) {
         shotBolt = raw(R.drawable.prop_shot_bolt)
     }
 
-    // Piksel yazı tipi (Pixelify Sans, değişken): kullanılan kalınlıklar bir kez hazırlanır
-    private val pxBold: Typeface = Typeface.Builder(context.assets, "pixelify.ttf").setFontVariationSettings("'wght' 700").build()
-    private val pxMed: Typeface = Typeface.Builder(context.assets, "pixelify.ttf").setFontVariationSettings("'wght' 600").build()
-    private val pxReg: Typeface = Typeface.Builder(context.assets, "pixelify.ttf").setFontVariationSettings("'wght' 400").build()
+    // Piksel yazı tipi (Jersey 15): tek kalınlık; rakamları net okunur. Üç ad da aynı yazı tipini gösterir.
+    private val pxBold: Typeface = Typeface.createFromAsset(context.assets, "jersey15.ttf")
+    private val pxMed: Typeface = pxBold
+    private val pxReg: Typeface = pxBold
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     /** Piksel tarzı arayüz kutuları için: kenar yumuşatma yok. */
@@ -2591,7 +2591,7 @@ class GameView(ctx: Context) : View(ctx) {
 
     private fun font(face: Typeface, size: Float, color: Int, align: Paint.Align, spacing: Float = 0f) {
         text.typeface = face
-        text.textSize = size
+        text.textSize = size * FONT_SCALE
         text.color = color
         text.textAlign = align
         text.letterSpacing = spacing
@@ -2703,6 +2703,8 @@ class GameView(ctx: Context) : View(ctx) {
         const val CARD_W = 440f
         const val CARD_H = 540f
         const val CARD_GAP = 48f
+        /** Yazı tipi dar olduğu için bütün yazılar bu oranda büyütülür. */
+        const val FONT_SCALE = 1.25f
         // Kartların gelişi: ilk kartın gecikmesi, kartlar arası gecikme, bir kartın oturma süresi; seçim animasyonu
         const val CARD_DELAY = 0.16f
         const val CARD_STAGGER = 0.11f
