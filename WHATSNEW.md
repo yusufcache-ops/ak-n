@@ -1,4 +1,3 @@
-Yeni yetenek: Kan Mızrağı.
+Kan Mızrağı düzeltmesi.
 
-- Kalabalığın en yoğun olduğu yöne fırlar, delip geçer, sana geri döner
-- Nihai hâl "Kan Avcısı": düşmanları tek tek kovalar
+- Mızrak geri gelmeden yenisi atılmıyor

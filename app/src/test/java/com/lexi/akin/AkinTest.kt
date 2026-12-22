@@ -856,9 +856,14 @@ class AkinTest {
         val xs = floatArrayOf(200f, 320f, 260f, -150f, -260f, 40f); val ys = floatArrayOf(0f, 180f, -200f, 220f, -120f, -300f)
         val ids = IntArray(xs.size) { w2.addEnemy(World.SKELETON, xs[it], ys[it]).also { i -> w2.ehp[i] = 1e6f; w2.estun[i] = 1e9f } }
         w2.update(0.016f)
-        // 2,5 saniye: düz giden mızraklar dört bir yandaki altı yaratığın hepsine bu sürede değemezdi
+        // Düz giden tek mızrak dört bir yandaki altı yaratığın hepsine değemezdi; avcı hepsini kovalar
         var n = 0
-        while (n++ < 156) w2.update(0.016f)
+        while (n++ < 400) {
+            w2.update(0.016f)
+            var live2 = 0
+            for (s in 0 until World.MAX_SPEARS) if (w2.spLife[s] > 0f) live2++
+            assertTrue("mızrak geri gelmeden yenisi atılmamalı", live2 <= 1)
+        }
         var hit = 0
         for (i in ids) if (w2.ehp[i] < 1e6f) hit++
         assertEquals("dört bir yana dağılmış altı yaratığın hepsini kovalayıp delmeli", xs.size, hit)

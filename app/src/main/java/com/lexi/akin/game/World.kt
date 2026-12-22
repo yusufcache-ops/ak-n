@@ -1132,7 +1132,10 @@ class World(seed: Long = System.nanoTime()) {
         }
         if (power[SPEAR] > 0) {
             spearTick -= dt
-            if (spearTick <= 0f) { spearTick = 0f; if (throwSpear()) spearTick = spearEvery() }
+            // Tek mızrak vardır: öncekisi geri gelmeden (ya da sönmeden) yenisi atılmaz
+            var out = false
+            for (j in 0 until MAX_SPEARS) if (spLife[j] > 0f) out = true
+            if (spearTick <= 0f) { spearTick = 0f; if (!out && throwSpear()) spearTick = spearEvery() }
         }
         moveSpears(dt)
         if (power[POISON] > 0) {
