@@ -198,6 +198,17 @@ class GameView(ctx: Context) : View(ctx) {
     /** Saldırı yeteneklerinin simgeleri, World'deki yetenek sırasıyla. */
     private lateinit var skillIcons: Array<Bitmap>
     private lateinit var spear: Bitmap
+    // Alevin ısı resmi (sanat çözünürlüğünde): alev topakları üst üste eklenir, sonra her pikselin ısısı renge çevrilir
+    private val fireBmp = Bitmap.createBitmap(FIRE_SZ, FIRE_SZ, Bitmap.Config.ARGB_8888)
+    private val fireCv = Canvas(fireBmp)
+    private val firePx = IntArray(FIRE_SZ * FIRE_SZ)
+    private val heatPaint = Paint().apply { isAntiAlias = false; xfermode = android.graphics.PorterDuffXfermode(PorterDuff.Mode.ADD) }
+    private val heatClear = Paint().apply { xfermode = android.graphics.PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
+    private var hx0 = 0; private var hy0 = 0; private var hx1 = 0; private var hy1 = 0
+    private var hBmp: Bitmap = fireBmp; private var hCv: Canvas = fireCv; private var hPx: IntArray = firePx
+    private var hcx = 0f; private var hcy = 0f
+    // Yerdeki ateşin ısı resmi: ekran boyunda, ilk gerektiğinde açılır
+    private var gndBmp: Bitmap? = null; private var gndCv: Canvas? = null; private var gndPx: IntArray? = null
     /** Aura: dikenli halka ve kızıl sis (PixelLab, kuşbakışı); oyunda yavaşça, ters yönlere döndürülür. */
     /** Auranın çizildiği sanat pikseli çözünürlüğündeki tuval. */
     private val auraBmp: Bitmap = Bitmap.createBitmap(AURA_ART, AURA_ART, Bitmap.Config.ARGB_8888)
@@ -269,7 +280,7 @@ class GameView(ctx: Context) : View(ctx) {
         coin = raw(R.drawable.px_coin)
         coinSmall = raw(R.drawable.px_coin_small)
         hud = raw(R.drawable.px_hud)
-        skillIcons = arrayOf(raw(R.drawable.skill_0), raw(R.drawable.skill_1), raw(R.drawable.skill_2), raw(R.drawable.skill_3))
+        skillIcons = arrayOf(raw(R.drawable.skill_0), raw(R.drawable.skill_1), raw(R.drawable.skill_2), raw(R.drawable.skill_3), raw(R.drawable.skill_4))
         potion = raw(R.drawable.px_potion)
         crow = raw(R.drawable.px_crow)
         deer = raw(R.drawable.px_deer)
@@ -295,6 +306,7 @@ class GameView(ctx: Context) : View(ctx) {
     /** Zehir birikintisinin çizildiği sanat pikseli çözünürlüğündeki tuval (her karede bir kez çizilir, hepsi onu kullanır). */
     private val pudBmp: Bitmap = Bitmap.createBitmap(PUD_W, PUD_H, Bitmap.Config.ARGB_8888)
     private val pudCanvas = Canvas(pudBmp)
+    private val burnTint = PorterDuffColorFilter(0x66FF6A14.toInt(), PorterDuff.Mode.SRC_ATOP)
     private val slowTint = PorterDuffColorFilter(0x709A1420.toInt(), PorterDuff.Mode.SRC_ATOP)
     private val shockTint = PorterDuffColorFilter(0xB0CDE9FF.toInt(), PorterDuff.Mode.SRC_ATOP)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
@@ -800,6 +812,7 @@ class GameView(ctx: Context) : View(ctx) {
             c.scale(ws, ws)
             drawAura(c)
             drawPuddles(c)
+            drawScorch(c)
             drawFallen(c)
             drawSorted(c)
             drawEffects(c)
@@ -1405,6 +1418,7 @@ class GameView(ctx: Context) : View(ctx) {
         // Yıldırım çarpmışsa parlar
         if (w.eshock[i] > World.SHOCK_TIME - SHOCK_GLOW && w.eshock[i] <= World.SHOCK_TIME) pixel.colorFilter = shockTint
         // Nihai auranın yavaşlattığı yaratık kana bulanmış gibi kızarır
+        else if (w.eburn[i] > 0f) pixel.colorFilter = burnTint
         else if (w.epoison[i] > 0f) pixel.colorFilter = poisonTint
         else if (w.slowed(i)) pixel.colorFilter = slowTint
         if (type == World.BAT) {
@@ -1581,6 +1595,171 @@ class GameView(ctx: Context) : View(ctx) {
         }
     }
 
+    // ---------------------------------------------------------------- alev
+    // Alev tek tek parçacıklarla değil "ısı" ile çizilir: topaklar sanat çözünürlüğündeki bir resme üst üste eklenir,
+    // sonra her pikselin ısısı alev rengine çevrilir (çekirdek beyaz, sonra sarı, turuncu, kızıl, en dışta is). Böylece
+    // alev tek parça, kenarları kare kare titreyen bir gövde olur.
+
+    /** Çizilecek ısı resmini seçer, temizler; (cx, cy) resimde "orta" sayılan sanat pikselidir. */
+    private fun heatUse(bmp: Bitmap, cv: Canvas, px: IntArray, cx: Float, cy: Float) {
+        hBmp = bmp; hCv = cv; hPx = px; hcx = cx; hcy = cy
+        cv.drawColor(0, PorterDuff.Mode.CLEAR)
+        hx0 = bmp.width; hy0 = bmp.height; hx1 = 0; hy1 = 0
+    }
+
+    /** Ortaya göre (x, y) sanat pikselinde, [r] yarıçaplı, [heat] (0..255) sıcaklığında bir alev topağı ekler. */
+    private fun heatBlob(x: Float, y: Float, r: Float, heat: Int) {
+        if (heat <= 0) return
+        val px = hcx + x; val py = hcy + y
+        if (px < -r || py < -r || px > hBmp.width + r || py > hBmp.height + r) return
+        heatPaint.color = (heat.coerceAtMost(255) shl 24) or 0xFFFFFF
+        hCv.drawCircle(px, py, r, heatPaint)
+        hCv.drawCircle(px, py, r * 0.55f, heatPaint)
+        hx0 = minOf(hx0, (px - r).toInt()); hy0 = minOf(hy0, (py - r).toInt()); hx1 = maxOf(hx1, (px + r).toInt() + 1); hy1 = maxOf(hy1, (py + r).toInt() + 1)
+    }
+
+    /** Isıyı renge çevirir ve resmin ortası ekranda (sx, sy) pikseline gelecek biçimde çizer (ekran pikseli uzayında). */
+    private fun heatDraw(c: Canvas, sx: Float, sy: Float) {
+        val bmp = hBmp; val buf = hPx
+        val x0 = hx0.coerceIn(0, bmp.width); val y0 = hy0.coerceIn(0, bmp.height); val x1 = hx1.coerceIn(0, bmp.width); val y1 = hy1.coerceIn(0, bmp.height)
+        if (x1 <= x0 || y1 <= y0) return
+        val bw = x1 - x0; val bh = y1 - y0
+        bmp.getPixels(buf, 0, bw, x0, y0, bw, bh)
+        val frame = (windTime * 15f).toInt()
+        for (q in 0 until bw * bh) {
+            val heat = buf[q] ushr 24
+            if (heat == 0) continue
+            // Kenarlar kare kare titresin diye ısıya küçük bir gürültü eklenir
+            val xx = q % bw + x0; val yy = q / bw + y0
+            var hsh = xx * 374761393 + yy * 668265263 + frame * 1274126177
+            hsh = (hsh xor (hsh ushr 13)) * 1103515245
+            val hh = heat + ((hsh ushr 16) and 31) - 16
+            buf[q] = if (hh > 214) FIRE_WHITE else if (hh > 150) FIRE_YELLOW else if (hh > 92) FIRE_ORANGE else if (hh > 52) FIRE_RED
+                else if (hh > 30) FIRE_DEEP else if (hh > 18) FIRE_SOOT else 0
+        }
+        bmp.setPixels(buf, 0, bw, x0, y0, bw, bh)
+        val kf = k.toFloat()
+        val ox = Math.round((sx - hcx * kf) / kf) * k; val oy = Math.round((sy - hcy * kf) / kf) * k
+        src.set(x0, y0, x1, y1)
+        dstPx.set(ox + x0 * k, oy + y0 * k, ox + x1 * k, oy + y1 * k)
+        pixel.colorFilter = null; pixel.alpha = 255
+        c.drawBitmap(bmp, src, dstPx, pixel)
+    }
+
+    /**
+     * Yanan Toprak (Ateş Dalgası'nın nihai hâli): dalganın geçtiği yerde yay yay ateş yarıkları kalır. Zemin kararır,
+     * yarıklar kor gibi parlar, üstlerinde alçak alevler yanar. Yaratıkların ALTINA çizilir, onları örtmez. Bütün ateş
+     * ekran boyundaki tek bir ısı resmine eklendiği için komşu ateşler birleşip kesintisiz şeritler olur.
+     */
+    private fun drawScorch(c: Canvas) {
+        val w = world
+        if (w.power[World.FLAME] < World.MAX_POWER) return
+        var any = false
+        for (q in 0 until World.MAX_SCORCH) if (w.scAge[q] < World.SCORCH_TIME) { any = true; break }
+        if (!any) return
+        val kf = k.toFloat()
+        val gw = width / k + 2; val gh = height / k + 2
+        if (gndBmp == null || gndBmp!!.width != gw || gndBmp!!.height != gh) {
+            gndBmp = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888); gndCv = Canvas(gndBmp!!); gndPx = IntArray(gw * gh)
+        }
+        c.save(); c.scale(1f / ws, 1f / ws)
+        // Kararmış toprak
+        flat.color = SCORCH
+        for (q in 0 until World.MAX_SCORCH) {
+            val age = w.scAge[q]
+            if (age >= World.SCORCH_TIME) continue
+            val sx = Math.round((w.scX[q] - left) * ws / kf) * kf; val sy = Math.round((w.scY[q] - top) * ws / kf) * kf
+            val f = minOf(1f, age / 0.3f, (World.SCORCH_TIME - age) / 1.2f)
+            flat.alpha = (105 * f).toInt()
+            c.drawOval(sx - 14f * kf, sy - 7f * kf, sx + 14f * kf, sy + 7f * kf, flat)
+        }
+        flat.alpha = 255
+        heatUse(gndBmp!!, gndCv!!, gndPx!!, 0f, 0f)
+        for (q in 0 until World.MAX_SCORCH) {
+            val age = w.scAge[q]
+            if (age >= World.SCORCH_TIME) continue
+            val ax = (w.scX[q] - left) * ws / kf; val ay = (w.scY[q] - top) * ws / kf
+            if (ax < -30f || ay < -30f || ax > gw + 30f || ay > gh + 40f) continue
+            // Önce parlayıp tutuşur, sonuna doğru alev çekilir, geriye kor kalır
+            val f = minOf(1f, age / 0.25f, (World.SCORCH_TIME - age) / 1.4f)
+            val flare = 1f + 1.2f * (1f - minOf(1f, age / 0.35f))
+            // Kor yarığı
+            for (j in 0 until 3) {
+                val ox = (Terrain.rand(q, j, 471) - 0.5f) * 15f; val oy = (Terrain.rand(j, q, 473) - 0.5f) * 5f
+                val pulse = 0.82f + 0.18f * kotlin.math.sin(windTime * 4f + q * 1.3f + j)
+                heatBlob(ax + ox, ay + oy, 4.6f, (40f * minOf(1f, (World.SCORCH_TIME - age) / 0.5f, age / 0.15f) * pulse * flare).toInt())
+            }
+            // Alev dilleri
+            for (j in 0 until 5) {
+                val ph = (windTime * (1.3f + 0.6f * Terrain.rand(q, j, 461)) + Terrain.rand(j, q, 463)) % 1f
+                val x = (Terrain.rand(q * 7 + j, 2, 467) - 0.5f) * 18f + kotlin.math.sin(windTime * 6f + j * 2f + q) * 2f * ph
+                heatBlob(ax + x, ay - 2f - ph * 17f * f, 3.4f * (1f - ph) + 1.1f, (64 * (1f - ph) * f * flare).toInt())
+            }
+        }
+        heatDraw(c, 0f, 0f)
+        c.restore()
+    }
+
+    /**
+     * Ateş Dalgası: kılıçtan çıkıp genişleyerek ilerleyen alev yayı; nihai hâlde yerde kalan ateşler (Yanan Toprak);
+     * tutuşmuş yaratıkların üstünde titreyen küçük alevler.
+     */
+    private fun drawFlames(c: Canvas) {
+        val w = world
+        if (w.power[World.FLAME] <= 0) return
+        val kf = k.toFloat()
+        c.save(); c.scale(1f / ws, 1f / ws)
+        // Dalga: yayın ön yüzü en sıcak; arkasında incelen, yukarı kıvrılan alevler
+        for (s in 0 until World.MAX_WAVES) {
+            val life = w.wvLife[s]
+            if (life <= 0f) continue
+            val d0 = w.wvDist[s] / 2f; val arc = w.waveArc(); val a0 = w.wvA[s]
+            heatUse(fireBmp, fireCv, firePx, FIRE_SZ / 2f, FIRE_SZ / 2f)
+            val n = (60 + d0 * 1.1f).toInt().coerceAtMost(FLAME_N)
+            for (j in 0 until n) {
+                val r1 = Terrain.rand(j, s + 1, 431); val r2 = Terrain.rand(j, s + 2, 433); val r3 = Terrain.rand(j, s + 3, 437)
+                val u = (r1 - 0.5f) * 2f
+                val back = r2 * r2 * FLAME_TRAIL
+                val d = d0 - back + kotlin.math.sin(windTime * 11f + j * 1.7f) * 1.5f
+                if (d < 4f) continue
+                val a = a0 + u * arc
+                // Yayın uçlarına doğru alev incelir
+                val edge = 1f - u * u * u * u * 0.7f
+                val heat = (9f + 44f * (1f - back / FLAME_TRAIL) * (1f - back / FLAME_TRAIL)) * life * edge
+                heatBlob(cos(a) * d, sin(a) * d - back * 0.35f, (2.5f + 4.5f * r3) * (0.55f + 0.45f * life), heat.toInt())
+            }
+            heatDraw(c, (w.wvX[s] - left) * ws, (w.wvY[s] - 26f - top) * ws)
+            // Dalganın önünde savrulan kıvılcımlar
+            for (j in 0 until 14) {
+                val r1 = Terrain.rand(j, s + 5, 451); val r2 = Terrain.rand(j, s + 6, 453)
+                val a = a0 + (r1 - 0.5f) * 2f * arc
+                val d = (d0 + 4f + r2 * 14f) * kf
+                val sx = (w.wvX[s] - left) * ws + cos(a) * d; val sy = (w.wvY[s] - 26f - top) * ws + sin(a) * d - r2 * 10f * kf
+                flat.color = if (j % 2 == 0) FIRE_YELLOW else FIRE_ORANGE
+                flat.alpha = (255 * life * (0.5f + 0.5f * kotlin.math.sin(windTime * 20f + j))).toInt().coerceIn(0, 255)
+                c.drawRect(Math.round(sx / kf) * kf, Math.round(sy / kf) * kf, Math.round(sx / kf) * kf + kf, Math.round(sy / kf) * kf + kf, flat)
+            }
+            flat.alpha = 255
+        }
+        // Yanan yaratıkların üstündeki alevler
+        for (i in 0 until w.enemyCount) {
+            if (w.eburn[i] <= 0f || w.edying[i] > 0f) continue
+            val ex = (w.ex[i] - left) * ws; val ey = (w.ey[i] - top) * ws
+            if (ex < -100f || ex > viewW * us + 100f) continue
+            for (j in 0 until 6) {
+                val ph = (windTime * 2.6f + Terrain.rand(i, j, 411)) % 1f
+                val px = ex + (Terrain.rand(j, i, 413) - 0.5f) * 14f * kf
+                val py = ey - (8f + Terrain.rand(i, j, 417) * 18f + ph * 12f) * kf
+                flat.color = if (ph < 0.3f) FIRE_YELLOW else if (ph < 0.65f) FIRE_ORANGE else FIRE_RED
+                flat.alpha = (235 * (1f - ph)).toInt()
+                val z = if (ph < 0.5f) 2f * kf else kf
+                c.drawRect(Math.round(px / kf) * kf, Math.round(py / kf) * kf, Math.round(px / kf) * kf + z, Math.round(py / kf) * kf + z, flat)
+            }
+        }
+        flat.alpha = 255
+        c.restore()
+    }
+
     private fun drawPowers(c: Canvas) {
         val w = world
         val h = w.hero
@@ -1589,6 +1768,7 @@ class GameView(ctx: Context) : View(ctx) {
         pixel.alpha = 255
         drawMotes(c)
         drawPlague(c)
+        drawFlames(c)
         drawSpears(c)
         // Seken yıldırım: gökten ilk düşmana, oradan düşmandan düşmana kırık çizgiler; her çarptığı yerde kıvılcım patlar
         for (z in 0 until World.MAX_ZAPS) {
@@ -3055,11 +3235,23 @@ class GameView(ctx: Context) : View(ctx) {
         const val SHINE_EVERY = 3.6f
         const val SHINE_TIME = 0.7f
         /** Saldırı yeteneklerinin adı, nihai hâlinin adı ve kartta yazanlar; World'deki yetenek sırasıyla. */
-        val POWER_NAME = arrayOf("Seken Yıldırım", "Aura", "Veba", "Kan Mızrağı")
-        val POWER_FINAL = arrayOf("Gök Gazabı", "Kan Halesi", "Kara Veba", "Kan Avcısı")
-        val POWER_TEXT = arrayOf("Gökten iner, düşmanlar arasında seker", "Çevrendekilere hasar verir, can çeker", "Zehirler; ölen, çevresine bulaştırır", "Kalabalığı delip geçer, sana geri döner")
-        val POWER_UP_TEXT = arrayOf("Daha çok sekme, daha uzağa, daha sert", "Daha geniş, daha sert, daha çok can", "Daha sert, daha uzun, daha çok bulaşır", "Daha sert, daha uzağa, daha sık")
-        val POWER_FINAL_TEXT = arrayOf("Son halkada patlar", "İçindekiler yavaşlar", "Zehirliler ölmeden de bulaştırır", "Düşmanları kovalar, tek tek deler")
+        val POWER_NAME = arrayOf("Seken Yıldırım", "Aura", "Veba", "Kan Mızrağı", "Ateş Dalgası")
+        val POWER_FINAL = arrayOf("Gök Gazabı", "Kan Halesi", "Kara Veba", "Kan Avcısı", "Yanan Toprak")
+        /** Isı resminin kenarı (sanat pikseli): en uzun dalga ortadan her yöne sığmalı. */
+        const val FIRE_SZ = 460
+        /** Bir dalgadaki en çok alev topağı; alevin dalganın arkasında kalan boyu (sanat pikseli). */
+        const val FLAME_N = 300
+        const val FLAME_TRAIL = 26f
+        const val FIRE_WHITE = 0xFFFFF4C8.toInt()
+        const val FIRE_YELLOW = 0xFFFFC83C.toInt()
+        const val FIRE_ORANGE = 0xFFFF7A1E.toInt()
+        const val FIRE_RED = 0xFFD2361A.toInt()
+        const val FIRE_DEEP = 0xF09A1E12.toInt()
+        const val FIRE_SOOT = 0x903A2420.toInt()
+        const val SCORCH = 0xFF100808.toInt()
+        val POWER_TEXT = arrayOf("Gökten iner, düşmanlar arasında seker", "Çevrendekilere hasar verir, can çeker", "Zehirler; ölen, çevresine bulaştırır", "Kalabalığı delip geçer, sana geri döner", "Kılıcın her üç vuruşta bir ateş salar")
+        val POWER_UP_TEXT = arrayOf("Daha çok sekme, daha uzağa, daha sert", "Daha geniş, daha sert, daha çok can", "Daha sert, daha uzun, daha çok bulaşır", "Daha sert, daha uzağa, daha sık", "Daha geniş, daha sert, daha uzun yanar")
+        val POWER_FINAL_TEXT = arrayOf("Son halkada patlar", "İçindekiler yavaşlar", "Zehirliler ölmeden de bulaştırır", "Düşmanları kovalar, tek tek deler", "Dalganın geçtiği toprak yanar, basanı tutuşturur")
         const val SPEAR_LIGHT = 0xFFFF4A4A.toInt()
         const val SPEAR_DARK = 0xFFC01428.toInt()
 

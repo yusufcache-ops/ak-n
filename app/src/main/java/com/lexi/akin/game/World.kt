@@ -196,6 +196,9 @@ class World(seed: Long = System.nanoTime()) {
         private set
     /** Düşman başına: yıldırım çarpmasının görseli için kalan süre. */
     val eshock = FloatArray(MAX_ENEMIES)
+    /** Yanan yaratığın kalan yanma süresi; yaratığa en son vuran ateş dalgasının numarası. */
+    val eburn = FloatArray(MAX_ENEMIES)
+    val ewave = IntArray(MAX_ENEMIES)
     /** Yaratığa en son değen mızrak geçişinin numarası (aynı geçiş aynı yaratığa bir kez vurur). */
     val espear = IntArray(MAX_ENEMIES)
     /** Yaratığın doğduğu andaki canı (can çubukları için). */
@@ -467,6 +470,105 @@ class World(seed: Long = System.nanoTime()) {
         }
     }
 
+    // ---------------------------------------------------------------- Ateş Dalgası
+    // Kılıç her birkaç vuruşta bir, savrulduğu yöne yay biçiminde bir ateş dalgası salar. Dalga ilerledikçe genişler,
+    // değdiği herkese vurur ve onları tutuşturur: bir süre yanmaya devam ederler. Kademeyle dalganın boyu, genişliği,
+    // hasarı ve yanma süresi artar; daha sık çıkar. Nihai hâl (Yanan Toprak): dalganın geçtiği yerde bir süre yanan
+    // ateş kalır; üstüne basan tutuşur.
+    val wvX = FloatArray(MAX_WAVES)
+    val wvY = FloatArray(MAX_WAVES)
+    /** Dalganın yönü (radyan), gittiği yol ve canlılığı (sönerken 1'den 0'a iner; 0 ölü). */
+    val wvA = FloatArray(MAX_WAVES)
+    val wvDist = FloatArray(MAX_WAVES)
+    val wvLife = FloatArray(MAX_WAVES)
+    private val wvId = IntArray(MAX_WAVES)
+    private val wvLaid = FloatArray(MAX_WAVES)
+    val scX = FloatArray(MAX_SCORCH)
+    val scY = FloatArray(MAX_SCORCH)
+    /** Yerdeki ateşin yaşı; SCORCH_TIME'ı geçince sönmüştür. */
+    val scAge = FloatArray(MAX_SCORCH) { SCORCH_TIME }
+    private var swings = 0
+    private var waveId = 0
+    private var burnBeat = 0f
+    private var scorchNext = 0
+
+    /** Kaç kılıç vuruşunda bir dalga çıkar. */
+    fun waveEvery(): Int = if (power[FLAME] >= 4) 2 else 3
+    fun waveRange(): Float = WAVE_RANGE + WAVE_RANGE_STEP * power[FLAME]
+    fun waveArc(): Float = WAVE_ARC + WAVE_ARC_STEP * power[FLAME]
+    fun waveDamage(): Float = WAVE_DAMAGE + WAVE_DAMAGE_STEP * power[FLAME]
+    fun burnTime(): Float = BURN_TIME + BURN_TIME_STEP * power[FLAME]
+    fun burnDamage(): Float = BURN_DAMAGE + BURN_DAMAGE_STEP * power[FLAME]
+
+    private fun throwWave() {
+        val h = hero
+        var s = -1
+        for (j in 0 until MAX_WAVES) if (wvLife[j] <= 0f) { s = j; break }
+        if (s < 0) return
+        wvX[s] = h.x; wvY[s] = h.y
+        wvA[s] = atan2(h.attackY, h.attackX)
+        wvDist[s] = 24f; wvLife[s] = 1f; wvLaid[s] = 0f
+        wvId[s] = ++waveId
+        snd[SND_FLAME]++
+    }
+
+    private fun flames(dt: Float) {
+        val range = waveRange(); val arc = waveArc(); val dmg = waveDamage()
+        val scorch = power[FLAME] == MAX_POWER
+        for (s in 0 until MAX_WAVES) {
+            if (wvLife[s] <= 0f) continue
+            if (wvDist[s] >= range) { wvLife[s] -= dt / WAVE_FADE; continue }
+            wvDist[s] += WAVE_SPEED * dt
+            val d0 = wvDist[s]
+            // Yayın üstündeki herkese vurur: bir dalga bir yaratığa bir kez vurur
+            for (i in 0 until enemyCount) {
+                if (edying[i] > 0f || ewave[i] == wvId[s]) continue
+                val dx = ex[i] - wvX[s]; val dy = ey[i] - wvY[s]
+                val d = hypot(dx, dy)
+                val r = TYPES[etype[i]].radius
+                if (d > d0 + WAVE_THICK + r || d < d0 - WAVE_THICK * 2f - r) continue
+                var da = atan2(dy, dx) - wvA[s]
+                while (da > PI.toFloat()) da -= 2f * PI.toFloat()
+                while (da < -PI.toFloat()) da += 2f * PI.toFloat()
+                // Yayın ucundakiler için yaratığın kendi genişliği kadar pay
+                if (da > arc + r / maxOf(d, 1f) || da < -arc - r / maxOf(d, 1f)) continue
+                ewave[i] = wvId[s]
+                eburn[i] = burnTime()
+                hit(i, dmg, wvX[s], wvY[s], KNOCKBACK * 0.6f)
+            }
+            // Yanan Toprak: dalga ilerledikçe yayı boyunca sıra sıra ateş bırakır
+            if (scorch && d0 - wvLaid[s] >= SCORCH_STEP) {
+                wvLaid[s] = d0
+                val n = maxOf(1, (2f * arc * d0 / SCORCH_GAP).toInt())
+                for (j in 0 until n) {
+                    val a = wvA[s] + (if (n == 1) 0f else -arc + 2f * arc * (j + 0.5f) / n)
+                    val q = scorchNext; scorchNext = (scorchNext + 1) % MAX_SCORCH
+                    scX[q] = wvX[s] + cos(a) * d0; scY[q] = wvY[s] + sin(a) * d0; scAge[q] = 0f
+                }
+            }
+        }
+        for (q in 0 until MAX_SCORCH) if (scAge[q] < SCORCH_TIME) scAge[q] += dt
+        // Yanma: tutuşmuş yaratık aralıklarla hasar alır; yerdeki ateşin üstündeki yaratık yeniden tutuşur
+        burnBeat -= dt
+        val tick = burnBeat <= 0f
+        if (tick) burnBeat = BURN_BEAT
+        val bd = burnDamage(); val bt = burnTime()
+        for (i in 0 until enemyCount) {
+            if (edying[i] > 0f) continue
+            if (tick && scorch) {
+                val r = SCORCH_R + TYPES[etype[i]].radius
+                for (q in 0 until MAX_SCORCH) {
+                    if (scAge[q] >= SCORCH_TIME) continue
+                    val dx = ex[i] - scX[q]; val dy = ey[i] - scY[q]
+                    if (dx * dx + dy * dy < r * r) { eburn[i] = bt; break }
+                }
+            }
+            if (eburn[i] <= 0f) continue
+            eburn[i] -= dt
+            if (tick) hit(i, bd, 0f, 0f, 0f)
+        }
+    }
+
     /** Nihai aura (Kan Halesi) içindeki yaratık yavaşlar. */
     fun slowed(i: Int): Boolean {
         if (power[AURA] != MAX_POWER || hero.dead) return false
@@ -691,7 +793,7 @@ class World(seed: Long = System.nanoTime()) {
         emove[i] = false
         evx[i] = 0f; evy[i] = 0f
         estun[i] = 0f; eshock[i] = 0f; epoison[i] = 0f; ehurt[i] = 0f; edir[i] = 2
-        espear[i] = 0
+        espear[i] = 0; eburn[i] = 0f; ewave[i] = 0
         enemyCount++
         return i
     }
@@ -704,7 +806,7 @@ class World(seed: Long = System.nanoTime()) {
         etimer[i] = etimer[last]; eattack[i] = eattack[last]; emove[i] = emove[last]
         evx[i] = evx[last]; evy[i] = evy[last]
         estun[i] = estun[last]; eshock[i] = eshock[last]; epoison[i] = epoison[last]; ehurt[i] = ehurt[last]; edir[i] = edir[last]
-        espear[i] = espear[last]
+        espear[i] = espear[last]; eburn[i] = eburn[last]; ewave[i] = ewave[last]
         enemyCount = last
     }
 
@@ -1043,6 +1145,8 @@ class World(seed: Long = System.nanoTime()) {
             snd[SND_HIT]++
             hit(i, dmg, h.x, h.y, KNOCKBACK)
         }
+        // Ateş Dalgası: her birkaç vuruşta bir kılıçtan ateş çıkar
+        if (power[FLAME] > 0 && ++swings >= waveEvery()) { swings = 0; throwWave() }
     }
 
     /**
@@ -1138,6 +1242,7 @@ class World(seed: Long = System.nanoTime()) {
             if (spearTick <= 0f) { spearTick = 0f; if (!out && throwSpear()) spearTick = spearEvery() }
         }
         moveSpears(dt)
+        if (power[FLAME] > 0) flames(dt)
         if (power[POISON] > 0) {
             // Kendiliğinden: aralıklarla kahramana en yakın temiz yaratık zehirlenir
             poisonTick -= dt
@@ -1267,7 +1372,8 @@ class World(seed: Long = System.nanoTime()) {
         const val AURA = 1   // Aura: hasar verir, can çeker
         const val POISON = 2
         const val SPEAR = 3
-        const val POWER_COUNT = 4
+        const val FLAME = 4
+        const val POWER_COUNT = 5
         /** Son kademe: yeteneğin nihai hâli. */
         const val MAX_POWER = 6
         /** Yeteneklerin çıktığı yükseklik (kahramanın gövdesi; konum ayakların yeridir). */
@@ -1366,7 +1472,35 @@ class World(seed: Long = System.nanoTime()) {
         const val SND_POTION = 22
         const val SND_LEVEL = 23
         const val SND_SPEAR = 24
-        const val SND_COUNT = 25
+        const val SND_FLAME = 25
+        const val SND_COUNT = 26
+
+        // Ateş Dalgası
+        const val MAX_WAVES = 4
+        /** Dalganın ilerleme hızı, menzili, yayının yarı açısı (radyan) ve kalınlığı. */
+        const val WAVE_SPEED = 560f
+        const val WAVE_RANGE = 230f
+        const val WAVE_RANGE_STEP = 28f
+        const val WAVE_ARC = 0.62f
+        const val WAVE_ARC_STEP = 0.04f
+        const val WAVE_THICK = 30f
+        const val WAVE_DAMAGE = 12f
+        const val WAVE_DAMAGE_STEP = 4f
+        /** Menzil sonunda sönme süresi. */
+        const val WAVE_FADE = 0.22f
+        /** Tutuşan yaratık bu kadar yanar; yanma hasarı aralığı ve hasarı. */
+        const val BURN_TIME = 2f
+        const val BURN_TIME_STEP = 0.3f
+        const val BURN_BEAT = 0.5f
+        const val BURN_DAMAGE = 1f
+        const val BURN_DAMAGE_STEP = 0.5f
+        // Nihai hâl (Yanan Toprak): dalganın geçtiği yerde kalan ateş
+        const val MAX_SCORCH = 320
+        const val SCORCH_TIME = 4.5f
+        const val SCORCH_R = 30f
+        /** Dalga bu kadar yol gittikçe yeni bir sıra ateş bırakır; bir sıradaki ateşler arası açıklık. */
+        const val SCORCH_STEP = 62f
+        const val SCORCH_GAP = 34f
 
         // Kan Mızrağı
         const val MAX_SPEARS = 4

@@ -868,4 +868,59 @@ class AkinTest {
         for (i in ids) if (w2.ehp[i] < 1e6f) hit++
         assertEquals("dört bir yana dağılmış altı yaratığın hepsini kovalayıp delmeli", xs.size, hit)
     }
+
+    @Test fun atesDalgasiHerUcVurustaCikarTutusturanNihaideToprakYanar() {
+        val w = World()
+        w.viewW = 1000f; w.viewH = 500f
+        w.hero.invuln = 1e9f
+        w.power[World.FLAME] = 1
+        // Kılıcın yetişeceği bir yaratık (vuruşu başlatır), dalganın yolunda uzakta biri, arkada biri
+        val near = w.addEnemy(World.SKELETON, 70f, 0f); val far = w.addEnemy(World.SKELETON, 210f, 10f); val behind = w.addEnemy(World.SKELETON, -210f, 0f)
+        for (i in intArrayOf(near, far, behind)) { w.ehp[i] = 1e6f; w.estun[i] = 1e9f }
+        fun waves(): Int { var n = 0; for (s in 0 until World.MAX_WAVES) if (w.wvLife[s] > 0f) n++; return n }
+        // İlk iki vuruşta dalga yok, üçüncüde var
+        var born = 0; var prev = 0; var steps = 0
+        var swingsAtFirst = -1
+        var hits = 0; var lastHp = w.ehp[near]
+        while (born == 0 && steps++ < 2000) {
+            w.update(0.016f)
+            w.ex[near] = 70f; w.ey[near] = 0f
+            if (w.ehp[near] < lastHp - 5f) { hits++; lastHp = w.ehp[near] }
+            val n = waves(); if (n > prev) { born++; swingsAtFirst = hits }; prev = n
+        }
+        assertEquals("dalga üçüncü kılıç vuruşunda çıkmalı", 3, swingsAtFirst)
+        repeat(40) { w.update(0.016f); w.ex[near] = 70f; w.ey[near] = 0f }
+        // Dalga yolundaki uzaktaki yaratığa vurur ve onu tutuşturur; arkadakine değmez
+        assertTrue("dalga uzaktakine vurmalı", w.ehp[far] < 1e6f)
+        assertTrue("tutuşturmalı", w.eburn[far] > 0f)
+        assertEquals(1e6f, w.ehp[behind], 0f)
+        // Yanma: dalga geçtikten sonra da hasar alır, sonra söner
+        val h1 = w.ehp[far]
+        w.hero.cooldown = 1e9f
+        repeat(60) { w.update(0.016f) }
+        assertTrue("yanarken hasar almalı", w.ehp[far] < h1)
+        repeat(200) { w.update(0.016f) }
+        assertTrue("bir süre sonra sönmeli", w.eburn[far] <= 0f)
+        // Nihai hâl değilken yerde ateş kalmaz
+        for (q in 0 until World.MAX_SCORCH) assertTrue(w.scAge[q] >= World.SCORCH_TIME)
+
+        // Nihai hâl: dalganın geçtiği yerde ateş kalır; sonradan oraya gelen de tutuşur
+        val w2 = World()
+        w2.viewW = 1000f; w2.viewH = 500f
+        w2.hero.invuln = 1e9f
+        w2.power[World.FLAME] = World.MAX_POWER
+        val n2 = w2.addEnemy(World.SKELETON, 70f, 0f); w2.ehp[n2] = 1e6f; w2.estun[n2] = 1e9f
+        var t = 0
+        var any = false
+        while (!any && t++ < 2000) { w2.update(0.016f); w2.ex[n2] = 70f; w2.ey[n2] = 0f; for (q in 0 until World.MAX_SCORCH) if (w2.scAge[q] < World.SCORCH_TIME) any = true }
+        assertTrue("yerde ateş kalmalı", any)
+        w2.hero.cooldown = 1e9f
+        repeat(30) { w2.update(0.016f) }
+        var q0 = -1
+        for (q in 0 until World.MAX_SCORCH) if (w2.scAge[q] < World.SCORCH_TIME - 1.5f) q0 = q
+        assertTrue(q0 >= 0)
+        val late = w2.addEnemy(World.SKELETON, w2.scX[q0], w2.scY[q0]); w2.ehp[late] = 1e6f; w2.estun[late] = 1e9f
+        repeat(50) { w2.update(0.016f) }
+        assertTrue("yanan toprağa basan tutuşmalı", w2.ehp[late] < 1e6f)
+    }
 }

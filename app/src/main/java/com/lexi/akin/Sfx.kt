@@ -64,7 +64,7 @@ class Sfx(context: Context) {
             R.raw.ses_boss_olum, R.raw.ses_yarasa_olum, R.raw.ses_kurt_olum, R.raw.ses_dev_olum,
             R.raw.ses_ok, R.raw.ses_buyu, R.raw.ses_boss_vurus,
             R.raw.ses_yildirim, R.raw.ses_patlama, R.raw.ses_aura, R.raw.ses_veba,
-            R.raw.ses_ruh, R.raw.ses_sikke, R.raw.ses_iksir, R.raw.ses_seviye, R.raw.ses_mizrak,
+            R.raw.ses_ruh, R.raw.ses_sikke, R.raw.ses_iksir, R.raw.ses_seviye, R.raw.ses_mizrak, R.raw.ses_ates,
             R.raw.ses_dugme, R.raw.ses_pencere, R.raw.ses_yukseltme, R.raw.ses_yetmiyor, R.raw.ses_bitti, R.raw.ses_kart,
         )
         // Sık çalan sesler kısık, seyrek ve önemli olanlar yüksek
@@ -74,7 +74,7 @@ class Sfx(context: Context) {
             0.9f, 0.35f, 0.45f, 0.7f,
             0.5f, 0.5f, 0.8f,
             0.45f, 0.7f, 0.22f, 0.35f,
-            0.28f, 0.45f, 0.6f, 0.85f, 0.5f,
+            0.28f, 0.45f, 0.6f, 0.85f, 0.5f, 0.5f,
             0.6f, 0.5f, 0.8f, 0.7f, 0.9f, 0.75f,
         )
         /** Aynı sesin iki çalışı arasındaki en kısa süre (ms). */
@@ -84,7 +84,7 @@ class Sfx(context: Context) {
             0, 110, 110, 150,
             120, 120, 200,
             150, 250, 1000, 300,
-            60, 70, 200, 300, 200,
+            60, 70, 200, 300, 200, 250,
             60, 100, 100, 150, 500, 150,
         )
         private val PRIO = intArrayOf(
@@ -93,7 +93,7 @@ class Sfx(context: Context) {
             4, 1, 1, 2,
             2, 2, 3,
             2, 3, 0, 1,
-            0, 1, 2, 4, 2,
+            0, 1, 2, 4, 2, 2,
             3, 3, 3, 3, 4, 4,
         )
         /** Perdesi her çalışta hafifçe oynatılan sesler (sık tekrarlananlar). */
@@ -103,7 +103,7 @@ class Sfx(context: Context) {
             false, true, true, true,
             true, true, true,
             true, true, true, true,
-            true, true, false, false, true,
+            true, true, false, false, true, true,
             false, false, false, false, false, false,
         )
     }
