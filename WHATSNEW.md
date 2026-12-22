@@ -1,6 +1,5 @@
-Animasyonlar tamamlandı.
+Yeni arayüz ve kalıcı yükseltmeler.
 
-- Yaratıklar artık sekiz yöne bakıyor: çapraz yürüyüş ve çapraz saldırı animasyonları
-- Yaratıklar ve kahraman baktıkları yöne doğru düşerek ölüyor
-- Kahraman, Ölüm Şövalyesi ve Mezar Devi darbe yiyince sarsılıyor
-- Menzilde bekleyen okçu ve büyücü nefes alıyor
+- Bütün pencereler, düğmeler ve oyun içi gösterge yenilendi: oyma taş ve demir
+- Yükseltmeler açıldı: toplanan sikkeler kalıcı cüzdana gider; can, zırh, hız ve saldırı 10 kademe yükseltilir
+- Yetenek kartlarındaki yazılar artık karta sığıyor

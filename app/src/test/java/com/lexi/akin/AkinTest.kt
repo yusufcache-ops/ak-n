@@ -757,6 +757,28 @@ class AkinTest {
         assertTrue(w.edying[giant] <= 0f)
     }
 
+    @Test fun kaliciYukseltmelerCanZirhHizVeKiliciGuclendirir() {
+        val base = World(6L)
+        val w = World(6L)
+        w.upgrade(hp = 3, armor = 5, speed = 4, attack = 2)
+        assertEquals(World.HERO_HP + 30f, w.maxHp, 0f)
+        assertEquals(w.maxHp, w.hero.hp, 0f)
+        assertEquals(base.heroSpeed() * 1.12f, w.heroSpeed(), 0.01f)
+        assertEquals(base.damage() * 1.2f, w.damage(), 0.001f)
+        // Saldırı yalnızca kılıcı güçlendirir
+        w.power[World.BOLT] = 1; base.power[World.BOLT] = 1
+        assertEquals(base.chainDamage(), w.chainDamage(), 0f)
+        // Zırh: iskeletin 8 hasarı %20 azalır (yıldırım iskeleti öldürmesin diye kapatılır)
+        w.power[World.BOLT] = 0
+        w.hero.cooldown = 1e9f
+        w.addEnemy(World.SKELETON, 10f, 0f)
+        repeat(24) { w.update(0.016f) }
+        assertEquals(w.maxHp - 8f * 0.8f, w.hero.hp, 0.001f)
+        // Fiyatlar kademeyle artar
+        for (i in 1 until World.UP_MAX) assertTrue(World.UP_COST[i] > World.UP_COST[i - 1])
+        assertEquals(World.UP_MAX, World.UP_COST.size)
+    }
+
     @Test fun auraIcindekilereHasarVerirCanCeker() {
         val w = powerWorld(World.AURA, 1)
         w.hero.invuln = 0f   // can dolu değilken çekilen can görünür

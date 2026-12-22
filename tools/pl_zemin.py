@@ -130,3 +130,9 @@ for f in sorted(os.listdir(os.path.join(SRC, 'yetenek'))):
     out.save(os.path.join(CIKTI, 'skill_' + f))
 print('skill', len(os.listdir(os.path.join(SRC, 'yetenek'))))
 
+
+# Kalıcı yükseltme simgeleri (tasarim/pixellab/kalici/<n>.png: can, zırh, hız, saldırı) olduğu gibi kopyalanır.
+import shutil
+for f in sorted(os.listdir(os.path.join(SRC, 'kalici'))):
+    shutil.copy(os.path.join(SRC, 'kalici', f), os.path.join(OUT, 'up_' + f))
+print('kalıcı', len(os.listdir(os.path.join(SRC, 'kalici'))))

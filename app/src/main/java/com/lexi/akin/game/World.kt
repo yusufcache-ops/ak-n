@@ -149,13 +149,27 @@ class World(seed: Long = System.nanoTime()) {
     var maxHp = HERO_HP
         private set
 
-    fun damage(): Float = ATTACK_DAMAGE * (1f + 0.25f * skill[SKILL_DAMAGE])
+    /** Sikkeyle alınan kalıcı yükseltmelerin kademeleri: can, zırh, hız, saldırı (bkz. [upgrade]). */
+    val up = IntArray(UP_COUNT)
+
+    /** Oyun başlarken kalıcı yükseltmeleri uygular: azami can artar ve kahraman tam canla başlar. */
+    fun upgrade(hp: Int, armor: Int, speed: Int, attack: Int) {
+        up[UP_HP] = hp; up[UP_ARMOR] = armor; up[UP_SPEED] = speed; up[UP_ATTACK] = attack
+        maxHp = HERO_HP + UP_HP_STEP * hp
+        hero.hp = maxHp
+    }
+
+    /** Zırh: alınan hasarın çarpanı. */
+    fun armorFactor(): Float = 1f - UP_ARMOR_STEP * up[UP_ARMOR]
+
+    // Saldırı yükseltmesi yalnızca kılıcı güçlendirir (yetenekleri değil)
+    fun damage(): Float = ATTACK_DAMAGE * (1f + 0.25f * skill[SKILL_DAMAGE]) * (1f + UP_ATTACK_STEP * up[UP_ATTACK])
     fun attackInterval(): Float {
         var t = ATTACK_INTERVAL
         repeat(skill[SKILL_HASTE]) { t *= 0.88f }
         return t.coerceAtLeast(ATTACK_ANIM + 0.02f)
     }
-    fun heroSpeed(): Float = HERO_SPEED * (1f + 0.08f * skill[SKILL_SPEED])
+    fun heroSpeed(): Float = HERO_SPEED * (1f + 0.08f * skill[SKILL_SPEED]) * (1f + UP_SPEED_STEP * up[UP_SPEED])
     fun attackRange(): Float = ATTACK_RANGE * (1f + 0.12f * skill[SKILL_REACH])
     /** Yayın yarı açısının kosinüsü: Geniş Yay her kademede 6 derece açar (75 dereceden başlar). */
     fun attackArcCos(): Float = cos((75f + 6f * skill[SKILL_REACH]) * PI.toFloat() / 180f)
@@ -825,7 +839,7 @@ class World(seed: Long = System.nanoTime()) {
 
     private fun hurtHero(damage: Float) {
         val h = hero
-        h.hp -= damage
+        h.hp -= damage * armorFactor()
         h.invuln = INVULN_TIME
         h.hurtTime = HURT_TIME
         if (h.hp <= 0f) {
@@ -1027,6 +1041,18 @@ class World(seed: Long = System.nanoTime()) {
         const val HERO_FOOT = 14f
         const val ENEMY_FOOT = 12f
         const val HERO_HP = 100f
+        /** Kalıcı yükseltmeler: sıra, en yüksek kademe, kademe başına etki ve kademe fiyatları (sikke). */
+        const val UP_HP = 0
+        const val UP_ARMOR = 1
+        const val UP_SPEED = 2
+        const val UP_ATTACK = 3
+        const val UP_COUNT = 4
+        const val UP_MAX = 10
+        const val UP_HP_STEP = 10f
+        const val UP_ARMOR_STEP = 0.04f
+        const val UP_SPEED_STEP = 0.03f
+        const val UP_ATTACK_STEP = 0.10f
+        val UP_COST = intArrayOf(20, 30, 45, 70, 100, 150, 230, 340, 500, 760)
         const val INVULN_TIME = 0.5f
         const val HURT_TIME = 0.25f
         const val ENEMY_HURT = 0.24f
