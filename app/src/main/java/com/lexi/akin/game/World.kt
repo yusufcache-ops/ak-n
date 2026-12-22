@@ -153,6 +153,11 @@ class World(seed: Long = System.nanoTime()) {
     val up = IntArray(UP_COUNT)
 
     /** Oyun başlarken kalıcı yükseltmeleri uygular: azami can artar ve kahraman tam canla başlar. */
+    /**
+     * Bu karede olan sesli olaylar (SND_ sabitleri): dünya yalnızca sayar, sesi arayüz çalar ve sayaçları sıfırlar.
+     */
+    val snd = IntArray(SND_COUNT)
+
     fun upgrade(hp: Int, armor: Int, speed: Int, attack: Int) {
         up[UP_HP] = hp; up[UP_ARMOR] = armor; up[UP_SPEED] = speed; up[UP_ATTACK] = attack
         maxHp = HERO_HP + UP_HP_STEP * hp
@@ -221,6 +226,7 @@ class World(seed: Long = System.nanoTime()) {
      */
     private fun chain(first: Int) {
         val h = hero
+        snd[SND_BOLT]++
         // İlk yıldırım gökten, düşmanın üstüne iner (hafif yandan, dümdüz değil)
         var lx = ex[first] + (rng.nextFloat() - 0.5f) * SKY_DRIFT; var ly = ey[first] - SKY_HEIGHT
         var t = first
@@ -244,6 +250,7 @@ class World(seed: Long = System.nanoTime()) {
             val b = blastNext
             blastNext = (blastNext + 1) % MAX_BLASTS
             blastX[b] = cx; blastY[b] = cy; blastAge[b] = -delay
+            snd[SND_BLAST]++
             val bd = blastDamage()
             for (i in 0 until enemyCount) {
                 if (edying[i] > 0f) continue
@@ -291,6 +298,7 @@ class World(seed: Long = System.nanoTime()) {
     /** [i] yaratığını zehirler; zehir ([fromX], [fromY]) noktasından ona süzülür. */
     private fun infect(i: Int, fromX: Float, fromY: Float) {
         epoison[i] = poisonTime()
+        snd[SND_POISON]++
         val s = sporeNext
         sporeNext = (sporeNext + 1) % MAX_SPORES
         sporeX1[s] = fromX; sporeY1[s] = fromY; sporeX2[s] = ex[i]; sporeY2[s] = ey[i] - BODY_HEIGHT
@@ -607,6 +615,7 @@ class World(seed: Long = System.nanoTime()) {
                 val hit = ATTACK_HIT[type]
                 if (before < hit && eattack[i] >= hit && !h.dead) {
                     if (t.range <= 0f) {
+                        if (type == BOSS || type == GIANT) snd[SND_SLAM]++
                         if (h.invuln <= 0f && d < touch + ATTACK_REACH[type]) hurtHero(t.damage * damageScale())
                     } else if (d > 0.001f) {
                         shoot(type, ex[i], ey[i] - SHOT_HEIGHT, dx / d, dy / d, t.shotSpeed)
@@ -690,6 +699,7 @@ class World(seed: Long = System.nanoTime()) {
             shotVX[i] = dirX * speed; shotVY[i] = dirY * speed
             shotType[i] = type
             shotLife[i] = SHOT_LIFE
+            snd[if (type == ARCHER) SND_ARROW else SND_SPELL]++
             return
         }
     }
@@ -765,14 +775,16 @@ class World(seed: Long = System.nanoTime()) {
                 when (lootKind[i]) {
                     SOUL -> {
                         xp++
+                        snd[SND_SOUL]++
                         if (xp >= xpNeed()) {
                             xp -= xpNeed(); level++
+                            snd[SND_LEVEL]++
                             pendingChoices++
                             if (offerCount == 0) rollOffer()
                         }
                     }
-                    COIN -> coins++
-                    else -> h.hp = min(maxHp, h.hp + POTION_HEAL)
+                    COIN -> { coins++; snd[SND_COIN]++ }
+                    else -> { h.hp = min(maxHp, h.hp + POTION_HEAL); snd[SND_POTION]++ }
                 }
                 continue
             }
@@ -842,6 +854,7 @@ class World(seed: Long = System.nanoTime()) {
         h.hp -= damage * armorFactor()
         h.invuln = INVULN_TIME
         h.hurtTime = HURT_TIME
+        snd[if (h.hp <= 0f) SND_DIE else SND_HURT]++
         if (h.hp <= 0f) {
             h.hp = 0f
             h.dead = true
@@ -876,6 +889,7 @@ class World(seed: Long = System.nanoTime()) {
         h.attackTime = 0f
         h.cooldown = attackInterval()
         h.hitPending = true
+        snd[SND_SWING]++
         h.dir = dir8(h.attackX, h.attackY)
     }
 
@@ -892,6 +906,7 @@ class World(seed: Long = System.nanoTime()) {
             // Yayın içinde mi: vuruş yönüyle arasındaki açı (çok yakındakiler her zaman içinde)
             if (d > HERO_RADIUS && (dx * h.attackX + dy * h.attackY) / d < arc) continue
             spark(ex[i], ey[i] - 30f)
+            snd[SND_HIT]++
             hit(i, dmg, h.x, h.y, KNOCKBACK)
         }
     }
@@ -906,6 +921,7 @@ class World(seed: Long = System.nanoTime()) {
             edying[i] = DYING_TIME
             edir[i] = dir8(hero.x - ex[i], hero.y - ey[i])
             kills++
+            snd[SND_DEATH + etype[i]]++
             // Can Çalma: her öldürme biraz can verir
             if (skill[SKILL_LIFESTEAL] > 0) hero.hp = min(maxHp, hero.hp + skill[SKILL_LIFESTEAL])
             dropLoot(i)
@@ -974,6 +990,7 @@ class World(seed: Long = System.nanoTime()) {
                     if (dx * dx + dy * dy > reach * reach) continue
                     // Çekilen can, yaratığın gerçekten kaybettiği kadardır (son vuruşta kalan canı)
                     val dealt = min(dmg, ehp[i])
+                    snd[SND_AURA]++
                     hit(i, dmg, 0f, 0f, 0f)
                     h.hp = min(maxHp, h.hp + dealt * share)
                 }
@@ -1187,6 +1204,25 @@ class World(seed: Long = System.nanoTime()) {
         const val MAX_SKILL = 5
         const val HEALTH_STEP = 20f
         const val REGEN_STEP = 0.4f
+
+        // Sesli olaylar. SND_DEATH'ten sonraki dokuz yer yaratık türlerinin ölümüdür (tür sırasıyla).
+        const val SND_SWING = 0
+        const val SND_HIT = 1
+        const val SND_HURT = 2
+        const val SND_DIE = 3
+        const val SND_DEATH = 4
+        const val SND_ARROW = 13
+        const val SND_SPELL = 14
+        const val SND_SLAM = 15
+        const val SND_BOLT = 16
+        const val SND_BLAST = 17
+        const val SND_AURA = 18
+        const val SND_POISON = 19
+        const val SND_SOUL = 20
+        const val SND_COIN = 21
+        const val SND_POTION = 22
+        const val SND_LEVEL = 23
+        const val SND_COUNT = 24
 
         const val SOUL = 0
         const val COIN = 1

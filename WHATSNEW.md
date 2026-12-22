@@ -1,3 +1,5 @@
-Yeni yazı tipi.
+Ses efektleri geldi.
 
-- Bütün yazılar Jersey 15 oldu: rakamlar net, 5 ve 7 artık karışmıyor
+- Dövüş, yetenek, ganimet ve arayüz sesleri (28 ses)
+- Ortam: menüde kamp ateşi, oyunda rüzgâr
+- Ayarlarda yeni kaydırıcı: efekt düzeyi

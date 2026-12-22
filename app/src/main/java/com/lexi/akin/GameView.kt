@@ -68,7 +68,14 @@ class GameView(ctx: Context) : View(ctx) {
         else (prefs.getInt("musicVol", 7) * 10).coerceIn(0, 100)
     /** Kaydırıcıyı sürükleyen parmak (-1: yok). */
     private var volPointer = -1
+    /** Tutulan kaydırıcı: 0 müzik, 1 efekt. */
+    private var volWhich = 0
+    private var sfxVol = prefs.getInt("sfxPct", 80).coerceIn(0, 100)
+    private val sfxBar = RectF()
     private val music = Music(ctx)
+    /** Ortam sesleri (menüde kamp ateşi, oyunda rüzgâr): müzik gibi döner ve yumuşak geçer, düzeyi efektlere bağlıdır. */
+    private val ambient = Music(ctx, intArrayOf(R.raw.ortam_kamp, R.raw.ortam_ruzgar))
+    private val sfx = Sfx(ctx).also { it.volume = sfxVol / 100f }
 
     /**
      * İki ayrı ölçek vardır:
@@ -332,16 +339,19 @@ class GameView(ctx: Context) : View(ctx) {
     fun resume() {
         running = true
         music.release()
+        ambient.release()
         lastNanos = 0L
         invalidate()
     }
 
     /** Etkinlik kapanırken çalıcılar bırakılır. */
-    fun close() = music.close()
+    fun close() { music.close(); ambient.close(); sfx.close() }
 
     fun pause() {
         running = false
         music.hold()
+        ambient.hold()
+        sfx.hold()
         releaseStick()
         // Uygulamadan çıkılınca oyun duraklar
         if (screen == Screen.GAME) screen = Screen.PAUSE
@@ -393,8 +403,9 @@ class GameView(ctx: Context) : View(ctx) {
         val lv = upLevel[k]
         if (lv >= World.UP_MAX) return
         val cost = World.UP_COST[lv]
-        if (wallet < cost) { denyT = 1f; return }
+        if (wallet < cost) { denyT = 1f; sfx.play(Sfx.DENY); return }
         buyT = 1f
+        sfx.play(Sfx.BUY)
         wallet -= cost
         upLevel[k] = lv + 1
         prefs.edit().putInt("wallet", wallet).putInt("up$k", upLevel[k]).apply()
@@ -462,8 +473,10 @@ class GameView(ctx: Context) : View(ctx) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val x = e.getX(i) / us
                 val y = e.getY(i) / us
-                if (screen == Screen.SETTINGS && volPointer == -1 &&
-                    x >= volBar.left - 40f && x <= volBar.right + 40f && y >= volBar.top - 50f && y <= volBar.bottom + 50f) {
+                val onMusic = x >= volBar.left - 40f && x <= volBar.right + 40f && y >= volBar.top - 50f && y <= volBar.bottom + 50f
+                val onSfx = x >= sfxBar.left - 40f && x <= sfxBar.right + 40f && y >= sfxBar.top - 50f && y <= sfxBar.bottom + 50f
+                if (screen == Screen.SETTINGS && volPointer == -1 && (onMusic || onSfx)) {
+                    volWhich = if (onSfx) 1 else 0
                     // Kaydırıcı tutuldu: parmak kalkana kadar düzeyi o yönetir (ses anında değişir, kalkınca saklanır)
                     volPointer = e.getPointerId(i)
                     setVolume(volAt(x), save = false)
@@ -477,7 +490,7 @@ class GameView(ctx: Context) : View(ctx) {
                     }
                     return true
                 }
-                if (pauseBtn.contains(x, y)) { screen = Screen.PAUSE; releaseStick(); return true }
+                if (pauseBtn.contains(x, y)) { sfx.play(Sfx.CLICK); screen = Screen.PAUSE; releaseStick(); return true }
                 // Joystick'e ya da yakın çevresine basılınca tutulur
                 if (stickPointer == -1 && hypot(x - stick.centerX, y - stick.centerY) < STICK_BASE * STICK_REACH) {
                     stickPointer = e.getPointerId(i)
@@ -498,7 +511,7 @@ class GameView(ctx: Context) : View(ctx) {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 if (e.getPointerId(i) == stickPointer) releaseStick()
-                if (e.getPointerId(i) == volPointer) { volPointer = -1; setVolume(musicVol, save = true) }
+                if (e.getPointerId(i) == volPointer) { volPointer = -1; setVolume(if (volWhich == 1) sfxVol else musicVol, save = true) }
                 if (e.getPointerId(i) == pressId) {
                     pressId = -1; pressHeld = false
                     curX = e.getX(i) / us; curY = e.getY(i) / us
@@ -506,13 +519,20 @@ class GameView(ctx: Context) : View(ctx) {
                     if (screen == pressScreen) menuTap()
                 }
             }
-            MotionEvent.ACTION_CANCEL -> { pressId = -1; pressHeld = false; curX = -1e9f; releaseStick(); if (volPointer != -1) { volPointer = -1; setVolume(musicVol, save = true) } }
+            MotionEvent.ACTION_CANCEL -> { pressId = -1; pressHeld = false; curX = -1e9f; releaseStick(); if (volPointer != -1) { volPointer = -1; setVolume(if (volWhich == 1) sfxVol else musicVol, save = true) } }
         }
         return true
     }
 
     /** Müzik düzeyini ayarlar ve saklar; düzey değişince müzik de açılır (kısık düzeyde kapalı kalmasın). */
     private fun setVolume(v: Int, save: Boolean) {
+        if (volWhich == 1) {
+            // Efekt düzeyi: parmak kalkınca bir örnek ses çalar ki düzey duyulsun
+            sfxVol = v.coerceIn(0, 100)
+            sfx.volume = sfxVol / 100f
+            if (save) { prefs.edit().putInt("sfxPct", sfxVol).apply(); sfx.play(Sfx.CLICK) }
+            return
+        }
         musicVol = v.coerceIn(0, 100)
         musicOn = musicVol > 0
         if (save) prefs.edit().putInt("musicPct", musicVol).putBoolean("music", musicOn).apply()
@@ -547,6 +567,7 @@ class GameView(ctx: Context) : View(ctx) {
             // Kartlar yerine oturmadan ve bir seçim sürerken dokunma sayılmaz; seçilen kart parlar, sonra yetenek alınır
             Screen.LEVELUP -> if (pickJ == -1 && offerAge >= CARDS_READY) for (j in 0 until world.offerCount) if (hit(cards[j])) {
                 pickJ = j; pickT = 0f
+                sfx.play(Sfx.CARD)
                 break
             }
             Screen.SETTINGS -> when {
@@ -570,7 +591,12 @@ class GameView(ctx: Context) : View(ctx) {
     }
 
     /** Parmak bu düğmeye basıp yine bu düğmenin üstünde mi kalktı? */
-    private fun hit(r: RectF) = r.contains(pressX, pressY) && r.contains(curX, curY)
+    private fun hit(r: RectF): Boolean {
+        val ok = r.contains(pressX, pressY) && r.contains(curX, curY)
+        // Yükseltme düğmesinin ve kartların kendi sesi var
+        if (ok && r !== upBuy[0] && screen != Screen.LEVELUP) sfx.play(Sfx.CLICK)
+        return ok
+    }
 
     /** Düğmenin basılma miktarı (0..1): basılıyken çöker, bırakınca yumuşakça geri gelir. */
     private fun pressOf(r: RectF): Float =
@@ -638,6 +664,11 @@ class GameView(ctx: Context) : View(ctx) {
             }
         }
         if (screen != shownScreen) {
+            when (screen) {
+                Screen.PAUSE, Screen.SETTINGS, Screen.UPGRADES -> sfx.play(Sfx.WINDOW)
+                Screen.OVER -> sfx.play(Sfx.OVER)
+                else -> {}
+            }
             shownScreen = screen; screenAge = 0f
             if (screen == Screen.LEVELUP) { offerAge = 0f; pickJ = -1 }
         } else { screenAge += udt; offerAge += udt }
@@ -655,6 +686,11 @@ class GameView(ctx: Context) : View(ctx) {
         if (inMenu) music.aim(MUSIC_MENU * vol, 0f)
         else music.aim(0f, vol * (if (screen == Screen.GAME || screen == Screen.LEVELUP) MUSIC_GAME else MUSIC_GAME * MUSIC_DUCK))
         music.update(dt.coerceAtMost(0.1f))
+        // Ortam: menüde kamp ateşi; oyunda rüzgâr (pencere açıkken de sürer). Dünyanın sesli olayları her kare çalınır.
+        val sv = sfxVol / 100f
+        if (inMenu) ambient.aim(AMBIENT_MENU * sv, 0f) else ambient.aim(0f, AMBIENT_GAME * sv)
+        ambient.update(dt.coerceAtMost(0.1f))
+        sfx.drain(world)
         // Menü tablosunun hareketi (ateş, kıvılcım, sis) bu saatle akar
         if (inMenu) windTime += dt.coerceAtMost(World.MAX_DT)
 
@@ -2508,7 +2544,7 @@ class GameView(ctx: Context) : View(ctx) {
     }
 
     private fun drawSettings(c: Canvas) {
-        val p = panel(c, 1240f, 788f)
+        val p = panel(c, 1240f, 924f)
         val l = p.left + 72f; val r = p.right - 72f; val t = p.top
         title(c, "AYARLAR", p.centerX(), t + 56f + 78f)
 
@@ -2545,7 +2581,7 @@ class GameView(ctx: Context) : View(ctx) {
         if (musicVol > 0) { flat.color = if (musicOn) GOLD else GOLD_DARK; c.drawRect(volBar.left, volBar.top + 3f, kx, volBar.bottom - 3f, flat) }
         // Topuz
         pixel.alpha = if (musicOn) 255 else 170
-        val kg = if (volPointer != -1) 1.18f else 1f
+        val kg = if (volPointer != -1 && volWhich == 0) 1.18f else 1f
         stretch(c, uiKnob, kx - 26f * kg, yv + 62f - 36f * kg, kx + 26f * kg, yv + 62f + 36f * kg)
         pixel.alpha = 255
         font(pxMed, 30f, if (musicOn) CREAM else MUTED, Paint.Align.RIGHT)
@@ -2553,8 +2589,24 @@ class GameView(ctx: Context) : View(ctx) {
         fill.color = LINE
         c.drawRect(l, yv + 122f, r, yv + 124f, fill)
 
+        // Efekt düzeyi: ikinci kaydırıcı (ses efektleri ve ortam sesleri)
+        val ye = yv + 136f
+        font(pxMed, 36f, CREAM, Paint.Align.LEFT)
+        c.drawText("Efekt düzeyi", l, ye + 75f, text)
+        sfxBar.set(r - VOL_W, ye + 52f, r, ye + 72f)
+        val ex = sfxBar.left + sfxBar.width() * sfxVol / 100f
+        pixel.alpha = 255
+        nine(c, uiBar2, sfxBar.left - 14f, sfxBar.top - 14f, sfxBar.right + 14f, sfxBar.bottom + 14f, 8, 2.4f)
+        if (sfxVol > 0) { flat.color = GOLD; c.drawRect(sfxBar.left, sfxBar.top + 3f, ex, sfxBar.bottom - 3f, flat) }
+        val eg = if (volPointer != -1 && volWhich == 1) 1.18f else 1f
+        stretch(c, uiKnob, ex - 26f * eg, ye + 62f - 36f * eg, ex + 26f * eg, ye + 62f + 36f * eg)
+        font(pxMed, 30f, CREAM, Paint.Align.RIGHT)
+        c.drawText("$sfxVol", sfxBar.left - 36f, ye + 73f, text)
+        fill.color = LINE
+        c.drawRect(l, ye + 122f, r, ye + 124f, fill)
+
         // Güncelleme denetimi
-        val y2 = yv + 136f
+        val y2 = ye + 136f
         val st = Updater.state
         font(pxMed, 36f, CREAM, Paint.Align.LEFT)
         c.drawText("Güncelleme denetimi", l, y2 + 58f, text)
@@ -2634,6 +2686,9 @@ class GameView(ctx: Context) : View(ctx) {
         /** Müzik düzeyleri: menü, oyun ve pencere açıkken oyunun kısılma oranı. */
         /** Müzik kaydırıcısının ray uzunluğu (arayüz birimi). */
         const val VOL_W = 460f
+        // Ortam seslerinin düzeyi (efekt düzeyiyle çarpılır)
+        const val AMBIENT_MENU = 0.55f
+        const val AMBIENT_GAME = 0.4f
         const val MUSIC_MENU = 1f
         const val MUSIC_GAME = 0.8f
         const val MUSIC_DUCK = 0.4f

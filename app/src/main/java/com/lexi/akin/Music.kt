@@ -8,14 +8,13 @@ import android.media.MediaPlayer
  * gerçek düzey ona doğru kayar; düzeyi sıfıra inen parça duraklar (kaldığı yerden sürer).
  * Çalıcı açılamazsa (ses aygıtı yok, test ortamı) sessizce vazgeçilir: müzik oyunun çalışması için şart değildir.
  */
-class Music(context: Context) {
+class Music(context: Context, ids: IntArray = intArrayOf(R.raw.muzik_menu, R.raw.muzik_oyun)) {
     private val players = arrayOfNulls<MediaPlayer>(2)
     private val level = FloatArray(2)
     private val target = FloatArray(2)
     private var held = true
 
     init {
-        val ids = intArrayOf(R.raw.muzik_menu, R.raw.muzik_oyun)
         for (i in 0..1) players[i] = try {
             MediaPlayer.create(context, ids[i])?.apply { isLooping = true; setVolume(0f, 0f) }
         } catch (e: Exception) { null }
