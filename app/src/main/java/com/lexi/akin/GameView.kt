@@ -1093,7 +1093,7 @@ class GameView(ctx: Context) : View(ctx) {
         pixel.colorFilter = null
         if (type == World.BOSS || type == World.GIANT) {
             // Boss'un ve devin can çubuğu, başının üstünde
-            val frac = (w.ehp[i] / World.TYPES[type].hp).coerceIn(0f, 1f)
+            val frac = (w.ehp[i] / w.emax[i]).coerceIn(0f, 1f)
             val by = if (type == World.BOSS) 232f else 176f
             val hw = if (type == World.BOSS) 62f else 46f
             fill.color = INK

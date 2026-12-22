@@ -1,3 +1,5 @@
-Müzik düzeyi artık kaydırıcı.
+Oyun gittikçe zorlaşıyor.
 
-- Ayarlar: müzik düzeyi parmakla sürüklenen bir kaydırıcı oldu (0–100)
+- Canavarlar zamanla sıklaşır, dayanıklılaşır ve daha sert vurur
+- Her dakika tek yönden kalabalık bir akın gelir; her akın bir öncekinden kalabalıktır
+- Her yeni boss bir öncekinden dayanıklıdır

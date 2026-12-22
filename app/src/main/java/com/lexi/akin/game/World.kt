@@ -177,6 +177,8 @@ class World(seed: Long = System.nanoTime()) {
         private set
     /** Düşman başına: yıldırım çarpmasının görseli için kalan süre. */
     val eshock = FloatArray(MAX_ENEMIES)
+    /** Yaratığın doğduğu andaki canı (can çubukları için). */
+    val emax = FloatArray(MAX_ENEMIES)
     /** Zehrin kalan süresi (saniye); 0 ise yaratık zehirli değildir. */
     val epoison = FloatArray(MAX_ENEMIES)
 
@@ -414,10 +416,21 @@ class World(seed: Long = System.nanoTime()) {
 
     // ---------------------------------------------------------------- canavarlar
 
+    /** Zorluk: oyun ilerledikçe canavarların canı ve verdiği hasar artar (0. saniyede 1 kat). */
+    fun hpScale(): Float = 1f + maxOf(0f, time - EASY_TIME) / HP_RAMP
+    fun damageScale(): Float = 1f + maxOf(0f, time - EASY_TIME) / DAMAGE_RAMP
+    /** Kaçıncı akın geliyor (0: henüz gelmedi). */
+    var wave = 0
+        private set
+    private var nextWave = WAVE_EVERY
+    private var bosses = 0
+
     /** Yeni canavarlar arasındaki süre: oyun ilerledikçe kısalır. */
     fun spawnInterval(): Float {
         val p = min(time / RAMP_TIME, 1f)
-        return SPAWN_SLOW + (SPAWN_FAST - SPAWN_SLOW) * p
+        val base = SPAWN_SLOW + (SPAWN_FAST - SPAWN_SLOW) * p
+        // İlk tırmanış bittikten sonra da yavaş yavaş sıklaşır (alt sınıra kadar)
+        return if (time <= RAMP_TIME) base else maxOf(SPAWN_MIN, base / (1f + (time - RAMP_TIME) / LATE_RAMP))
     }
 
     private fun spawn(dt: Float) {
@@ -467,7 +480,23 @@ class World(seed: Long = System.nanoTime()) {
             nextBoss += BOSS_EVERY
             val dist = hypot(viewW, viewH) / 2f + SPAWN_MARGIN
             val a = rng.nextFloat() * 2f * PI.toFloat()
-            addEnemy(BOSS, hero.x + cos(a) * dist, hero.y + sin(a) * dist)
+            val b = addEnemy(BOSS, hero.x + cos(a) * dist, hero.y + sin(a) * dist)
+            // Her boss bir öncekinden dayanıklıdır
+            if (b >= 0) { ehp[b] *= 1f + BOSS_GROWTH * bosses; emax[b] = ehp[b] }
+            bosses++
+        }
+        // Akın: belirli aralıklarla tek yönden kalabalık bir dalga gelir; her akın bir öncekinden kalabalıktır
+        if (time >= nextWave) {
+            nextWave += WAVE_EVERY
+            wave++
+            val dist = hypot(viewW, viewH) / 2f + SPAWN_MARGIN
+            val a = rng.nextFloat() * 2f * PI.toFloat()
+            val n = min(WAVE_MAX, WAVE_SIZE + WAVE_GROWTH * (wave - 1))
+            for (j in 0 until n) {
+                val b = a + (rng.nextFloat() - 0.5f) * WAVE_SPREAD
+                val d = dist + rng.nextFloat() * 260f
+                addEnemy(if (j % 5 == 4 && time > 40f) GHOUL else SKELETON, hero.x + cos(b) * d, hero.y + sin(b) * d)
+            }
         }
     }
 
@@ -493,7 +522,9 @@ class World(seed: Long = System.nanoTime()) {
         if (i >= MAX_ENEMIES) return -1
         ex[i] = x; ey[i] = y
         etype[i] = type
-        ehp[i] = TYPES[type].hp
+        // Yarasalar hariç herkes oyun ilerledikçe dayanıklılaşır
+        ehp[i] = TYPES[type].hp * (if (type == BAT) 1f else hpScale())
+        emax[i] = ehp[i]
         edying[i] = 0f
         ephase[i] = rng.nextFloat()
         // İlk atış hemen gelmesin; herkes aynı anda atmasın
@@ -509,7 +540,7 @@ class World(seed: Long = System.nanoTime()) {
     private fun removeEnemy(i: Int) {
         val last = enemyCount - 1
         ex[i] = ex[last]; ey[i] = ey[last]
-        ehp[i] = ehp[last]; etype[i] = etype[last]
+        ehp[i] = ehp[last]; emax[i] = emax[last]; etype[i] = etype[last]
         edying[i] = edying[last]; ephase[i] = ephase[last]
         etimer[i] = etimer[last]; eattack[i] = eattack[last]; emove[i] = emove[last]
         evx[i] = evx[last]; evy[i] = evy[last]
@@ -557,7 +588,7 @@ class World(seed: Long = System.nanoTime()) {
                 val hit = ATTACK_HIT[type]
                 if (before < hit && eattack[i] >= hit && !h.dead) {
                     if (t.range <= 0f) {
-                        if (h.invuln <= 0f && d < touch + ATTACK_REACH[type]) hurtHero(t.damage)
+                        if (h.invuln <= 0f && d < touch + ATTACK_REACH[type]) hurtHero(t.damage * damageScale())
                     } else if (d > 0.001f) {
                         shoot(type, ex[i], ey[i] - SHOT_HEIGHT, dx / d, dy / d, t.shotSpeed)
                     }
@@ -597,7 +628,7 @@ class World(seed: Long = System.nanoTime()) {
                     eattack[i] = 0f
                     etimer[i] = ATTACK_EVERY[type]
                 }
-                else -> if (d < touch && h.invuln <= 0f) hurtHero(t.damage)
+                else -> if (d < touch && h.invuln <= 0f) hurtHero(t.damage * damageScale())
             }
             i++
         }
@@ -658,7 +689,7 @@ class World(seed: Long = System.nanoTime()) {
             val dy = shotY[i] - (h.y - SHOT_HEIGHT)
             if (dx * dx + dy * dy < SHOT_HIT * SHOT_HIT) {
                 shotLife[i] = 0f
-                if (h.invuln <= 0f) hurtHero(TYPES[shotType[i]].damage)
+                if (h.invuln <= 0f) hurtHero(TYPES[shotType[i]].damage * damageScale())
             }
         }
     }
@@ -1013,6 +1044,22 @@ class World(seed: Long = System.nanoTime()) {
         const val SPAWN_FAST = 0.22f
         /** Doğma hızının en yükseğe çıktığı süre (saniye). */
         const val RAMP_TIME = 240f
+        /** İlk tırmanıştan sonra: gelme sıklığının iki katına çıkma süresi ve en kısa aralık. */
+        const val LATE_RAMP = 300f
+        const val SPAWN_MIN = 0.09f
+        /** Canavar canının ve hasarının bir kat daha artması için geçen süre (saniye). */
+        /** Oyunun başındaki, güçlenmenin henüz başlamadığı süre. */
+        const val EASY_TIME = 30f
+        const val HP_RAMP = 180f
+        const val DAMAGE_RAMP = 480f
+        /** Akınlar: aralık, ilk akının kalabalığı, akın başına artış, üst sınır, yayıldığı açı (radyan). */
+        const val WAVE_EVERY = 60f
+        const val WAVE_SIZE = 12
+        const val WAVE_GROWTH = 5
+        const val WAVE_MAX = 60
+        const val WAVE_SPREAD = 0.9f
+        /** Her yeni boss'un canındaki artış (ilk boss'un canının katı). */
+        const val BOSS_GROWTH = 0.6f
 
         const val MAX_SHOTS = 48
         const val SHOT_LIFE = 3f

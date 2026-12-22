@@ -709,6 +709,31 @@ class AkinTest {
         }
     }
 
+    @Test fun oyunGittikceZorlasir() {
+        val w = World(3L)
+        w.viewW = 2000f; w.viewH = 1000f
+        w.hero.invuln = 1e9f; w.hero.cooldown = 1e9f
+        val early = w.spawnInterval()
+        assertEquals(1f, w.hpScale(), 0f)
+        // İlk akın gelene kadar oyna
+        repeat((World.WAVE_EVERY * 60f).toInt() + 2) { w.update(1f / 60f) }
+        assertEquals(1, w.wave)
+        assertTrue(w.enemyCount >= World.WAVE_SIZE)
+        // Zaman geçtikçe canavarlar sıklaşır, dayanıklılaşır, sert vurur
+        assertTrue(w.spawnInterval() < early)
+        assertTrue(w.hpScale() > 1.1f)
+        assertTrue(w.damageScale() > 1.05f)
+        val i = w.addEnemy(World.SKELETON, 5000f, 5000f)
+        assertEquals(World.TYPES[World.SKELETON].hp * w.hpScale(), w.ehp[i], 0.001f)
+        assertEquals(w.ehp[i], w.emax[i], 0f)
+        // İlk tırmanıştan sonra da sıklaşmayı sürdürür, alt sınırın altına inmez
+        val late = World(4L)
+        val f = World::class.java.getDeclaredField("time").apply { isAccessible = true }
+        f.setFloat(late, World.RAMP_TIME); val atRamp = late.spawnInterval()
+        f.setFloat(late, World.RAMP_TIME + 300f); assertTrue(late.spawnInterval() < atRamp)
+        f.setFloat(late, 1e6f); assertEquals(World.SPAWN_MIN, late.spawnInterval(), 0f)
+    }
+
     @Test fun auraIcindekilereHasarVerirCanCeker() {
         val w = powerWorld(World.AURA, 1)
         w.hero.invuln = 0f   // can dolu değilken çekilen can görünür
