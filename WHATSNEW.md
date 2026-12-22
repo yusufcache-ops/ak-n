@@ -1,3 +1,5 @@
-Müzikler artık kesintisiz dönüyor.
+Hikâye filmi geldi.
 
-- Menü ve oyun müziği sonunda susmadan başa döner
+- Ana menüde HİKÂYE: Baran ve Asena'nın hikâyesi, 6 perde, yaklaşık 8 dakika
+- 43 sahne, üç yeni müzik; yağmur, kar, kül ve şimşek
+- Yarıda bırakırsan kaldığın yerden sürer

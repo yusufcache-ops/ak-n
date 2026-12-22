@@ -39,7 +39,7 @@ class GameView(ctx: Context) : View(ctx) {
     private val stick = Joystick(radius = STICK_TRAVEL)
     private val prefs = ctx.getSharedPreferences("akin", Context.MODE_PRIVATE)
 
-    private enum class Screen { MENU, UPGRADES, GAME, PAUSE, SETTINGS, OVER, LEVELUP }
+    private enum class Screen { MENU, UPGRADES, GAME, PAUSE, SETTINGS, OVER, LEVELUP, STORY, SCENE }
 
     private var running = false
     private var lastNanos = 0L
@@ -72,7 +72,7 @@ class GameView(ctx: Context) : View(ctx) {
     private var volWhich = 0
     private var sfxVol = prefs.getInt("sfxPct", 80).coerceIn(0, 100)
     private val sfxBar = RectF()
-    private val music = Music(ctx)
+    private val music = Music(ctx, intArrayOf(R.raw.muzik_menu, R.raw.muzik_oyun, R.raw.muzik_hikaye, R.raw.muzik_lanet, R.raw.muzik_son))
     /** Ortam sesleri (menüde kamp ateşi, oyunda rüzgâr): müzik gibi döner ve yumuşak geçer, düzeyi efektlere bağlıdır. */
     private val ambient = Music(ctx, intArrayOf(R.raw.ortam_kamp, R.raw.ortam_ruzgar))
     private val sfx = Sfx(ctx).also { it.volume = sfxVol / 100f }
@@ -322,6 +322,25 @@ class GameView(ctx: Context) : View(ctx) {
     private val volBar = RectF()
     private val btnUpdate = RectF()
     private val btnAgain = RectF()
+
+    // ---------------------------------------------------------------- hikâye (izlenen film)
+    /** Filmde kalınan sahne (yarıda bırakılırsa buradan sürer); bitince sıfırlanır. */
+    private var storyAt = prefs.getInt("storyAt", 0)
+    // İzlenen sahne: sıradaki resim ve satır, satırın açılan harf sayısı, bekleme, çıkış
+    private val slides = Story.film
+    private var slideI = 0
+    private var lineI = 0
+    private var lineChars = 0f
+    private var lineHold = 0f
+    private var slideAge = 0f
+    private var slideLeave = -1f
+    private val sceneBmp = HashMap<Int, Bitmap>()
+    private val btnStory = RectF()
+    private val btnStoryGo = RectF()
+    private val btnStoryNew = RectF()
+    private val btnStoryClose = RectF()
+    private val btnSkip = RectF()
+
     private val cards = Array(3) { RectF() }
 
     // Derinlik sırası: kahraman, canavarlar ve süsler y'ye göre sıralanıp çizilir (aşağıdaki öndedir)
@@ -369,6 +388,8 @@ class GameView(ctx: Context) : View(ctx) {
             Screen.OVER -> Screen.OVER
             // Yetenek seçmeden çıkılmaz
             Screen.LEVELUP -> Screen.LEVELUP
+            Screen.STORY -> Screen.MENU
+            Screen.SCENE -> { leaveScene(); return true }
         }
         releaseStick()
         return true
@@ -553,8 +574,16 @@ class GameView(ctx: Context) : View(ctx) {
                     if (hit(rect)) upSel = k
                 }
             }
+            Screen.STORY -> when {
+                hit(btnStoryClose) -> screen = Screen.MENU
+                hit(btnStoryGo) -> playFilm(storyAt)
+                hit(btnStoryNew) -> playFilm(0)
+            }
+            Screen.SCENE -> if (hit(btnSkip)) leaveScene() else nextLine()
             Screen.MENU -> when {
                 hit(btnPlay) -> newGame()
+                // Yarıda kalan film varsa önce sorulur: devam mı, baştan mı
+                hit(btnStory) -> if (storyAt > 0) screen = Screen.STORY else playFilm(0)
                 hit(btnUpgrades) -> screen = Screen.UPGRADES
                 hit(btnMenuSettings) -> { settingsFrom = Screen.MENU; screen = Screen.SETTINGS }
             }
@@ -587,6 +616,60 @@ class GameView(ctx: Context) : View(ctx) {
                 }
             }
             Screen.GAME -> {}
+        }
+    }
+
+    private fun playFilm(from: Int) {
+        slideI = from.coerceIn(0, slides.size - 1); lineI = 0; lineChars = 0f; lineHold = 0f; slideAge = 0f; slideLeave = -1f
+        screen = Screen.SCENE
+    }
+
+    /** Filmden çıkış (yarıda): kalınan sahne saklanır. */
+    private fun leaveScene() {
+        storyAt = slideI
+        prefs.edit().putInt("storyAt", storyAt).apply()
+        sceneBmp.clear()
+        screen = Screen.MENU
+    }
+
+    /** Film bitti: baştan izlenmek üzere sıfırlanır. */
+    private fun endScene() {
+        storyAt = 0
+        prefs.edit().putInt("storyAt", 0).apply()
+        sceneBmp.clear()
+        screen = Screen.MENU
+    }
+
+    /** Dokunma: satır yazılırken tamamlar, yazılmışsa sıradaki satıra (ya da resme) geçer. */
+    private fun nextLine() {
+        if (slideLeave >= 0f) return
+        val sl = slides[slideI]
+        if (sl.lines.isEmpty()) { slideLeave = 0f; return }
+        val full = sl.lines[lineI].length.toFloat()
+        if (lineChars < full) { lineChars = full; lineHold = 0f; return }
+        if (lineI + 1 < sl.lines.size) { lineI++; lineChars = 0f; lineHold = 0f } else slideLeave = 0f
+    }
+
+    /** Sahnenin saati: harfler açılır, satır bitince bekler, resim bitince kararıp sıradakine geçer. */
+    private fun stepScene(dt: Float) {
+        slideAge += dt
+        if (slideLeave >= 0f) {
+            slideLeave += dt
+            if (slideLeave >= SCENE_FADE) {
+                if (slideI + 1 < slides.size) { slideI++; lineI = 0; lineChars = 0f; lineHold = 0f; slideAge = 0f; slideLeave = -1f }
+                else endScene()
+            }
+            return
+        }
+        if (slideAge < SCENE_FADE) return
+        val sl = slides[slideI]
+        // Yazısız sahne (perde başlığı): bir süre durur, geçer
+        if (sl.lines.isEmpty()) { if (slideAge >= CARD_TIME) slideLeave = 0f; return }
+        val full = sl.lines[lineI].length.toFloat()
+        if (lineChars < full) { lineChars = minOf(full, lineChars + dt * SCENE_CPS); return }
+        lineHold += dt
+        if (lineHold >= SCENE_HOLD + full * 0.03f) {
+            if (lineI + 1 < sl.lines.size) { lineI++; lineChars = 0f; lineHold = 0f } else slideLeave = 0f
         }
     }
 
@@ -665,7 +748,7 @@ class GameView(ctx: Context) : View(ctx) {
         }
         if (screen != shownScreen) {
             when (screen) {
-                Screen.PAUSE, Screen.SETTINGS, Screen.UPGRADES -> sfx.play(Sfx.WINDOW)
+                Screen.PAUSE, Screen.SETTINGS, Screen.UPGRADES, Screen.STORY -> sfx.play(Sfx.WINDOW)
                 Screen.OVER -> sfx.play(Sfx.OVER)
                 else -> {}
             }
@@ -680,15 +763,18 @@ class GameView(ctx: Context) : View(ctx) {
         knobFps = if (knobFps < 0f) kf else knobFps + (kf - knobFps) * minOf(1f, udt * 16f)
         knobMusic = if (knobMusic < 0f) km else knobMusic + (km - knobMusic) * minOf(1f, udt * 16f)
 
-        val inMenu = screen == Screen.MENU || screen == Screen.UPGRADES || (screen == Screen.SETTINGS && settingsFrom == Screen.MENU)
+        if (screen == Screen.SCENE) stepScene(udt)
+        val inScene = screen == Screen.SCENE
+        val inMenu = screen == Screen.MENU || screen == Screen.UPGRADES || screen == Screen.STORY || (screen == Screen.SETTINGS && settingsFrom == Screen.MENU)
         // Müzik: menüde menü parçası; oyunda oyun parçası, pencere açıkken (duraklatma, oyun bitti) kısılır
         val vol = if (musicOn) musicVol / 100f else 0f
-        if (inMenu) music.aim(MUSIC_MENU * vol, 0f)
+        if (inScene) music.story(slides[slideI].music, MUSIC_STORY * vol)
+        else if (inMenu) music.aim(MUSIC_MENU * vol, 0f)
         else music.aim(0f, vol * (if (screen == Screen.GAME || screen == Screen.LEVELUP) MUSIC_GAME else MUSIC_GAME * MUSIC_DUCK))
         music.update(dt.coerceAtMost(0.1f))
         // Ortam: menüde kamp ateşi; oyunda rüzgâr (pencere açıkken de sürer). Dünyanın sesli olayları her kare çalınır.
         val sv = sfxVol / 100f
-        if (inMenu) ambient.aim(AMBIENT_MENU * sv, 0f) else ambient.aim(0f, AMBIENT_GAME * sv)
+        if (inScene) ambient.aim(0f, 0f) else if (inMenu) ambient.aim(AMBIENT_MENU * sv, 0f) else ambient.aim(0f, AMBIENT_GAME * sv)
         ambient.update(dt.coerceAtMost(0.1f))
         sfx.drain(world)
         // Menü tablosunun hareketi (ateş, kıvılcım, sis) bu saatle akar
@@ -706,7 +792,7 @@ class GameView(ctx: Context) : View(ctx) {
         top = Math.round((world.camY - wvH / 2f) * ws) / ws
 
         // Dünya
-        if (inMenu) drawMenuScene(c) else {
+        if (inScene) c.drawColor(0xFF000000.toInt()) else if (inMenu) drawMenuScene(c) else {
             drawGround(c)
             c.save()
             c.scale(ws, ws)
@@ -723,7 +809,7 @@ class GameView(ctx: Context) : View(ctx) {
         c.scale(us, us)
         // Pencere açıkken oyun arayüzü gizlenir (tasarımdaki gibi)
         if (screen == Screen.GAME) drawHud(c)
-        if (screen != Screen.GAME && screen != Screen.MENU) {
+        if (screen != Screen.GAME && screen != Screen.MENU && screen != Screen.SCENE) {
             // Pencerenin arkası yumuşakça kararır
             val over = screen == Screen.OVER
             val dimC = if (over) DIM_OVER else DIM
@@ -734,7 +820,8 @@ class GameView(ctx: Context) : View(ctx) {
         }
         // Pencere küçükten büyüyerek, hafifçe aşıp yerine oturarak açılır (oyun bitti penceresi daha ağır iner)
         val openT = screenAge / (if (screen == Screen.OVER) 0.42f else 0.24f)
-        val opening = openT < 1f && (screen == Screen.PAUSE || screen == Screen.SETTINGS || screen == Screen.OVER || screen == Screen.UPGRADES)
+        val opening = openT < 1f && (screen == Screen.PAUSE || screen == Screen.SETTINGS || screen == Screen.OVER || screen == Screen.UPGRADES ||
+            screen == Screen.STORY)
         if (opening) {
             c.saveLayerAlpha(0f, 0f, viewW, UI_H, (255 * minOf(1f, openT * 2.4f)).toInt())
             val sc = 0.9f + 0.1f * back(openT)
@@ -748,6 +835,8 @@ class GameView(ctx: Context) : View(ctx) {
             Screen.LEVELUP -> drawLevelUp(c)
             Screen.MENU -> drawMenu(c)
             Screen.UPGRADES -> drawUpgrades(c)
+            Screen.STORY -> drawStoryAsk(c)
+            Screen.SCENE -> drawScene(c)
             Screen.GAME -> {}
         }
         if (opening) c.restore()
@@ -2307,12 +2396,14 @@ class GameView(ctx: Context) : View(ctx) {
         flat.color = GOLD_DARK
         c.drawRect(l, 356f + P, l + ln, 356f + P + 3f, flat)
 
-        btnPlay.set(l, 420f, l + 560f, 540f)
-        btnUpgrades.set(l, 574f, l + 560f, 684f)
-        btnMenuSettings.set(l, 708f, l + 560f, 818f)
+        btnPlay.set(l, 400f, l + 560f, 514f)
+        btnStory.set(l, 534f, l + 560f, 636f)
+        btnUpgrades.set(l, 656f, l + 560f, 758f)
+        btnMenuSettings.set(l, 778f, l + 560f, 880f)
         slideIn(c, 2, -110f, 0f) { button(c, btnPlay, "OYNA", primary = true, size = 48f) }
+        slideIn(c, 3, -110f, 0f) { button(c, btnStory, "HİKÂYE", size = 40f) }
         // Yükseltmeler: sağında cüzdandaki sikke
-        slideIn(c, 3, -110f, 0f) { pressable(c, btnUpgrades) {
+        slideIn(c, 4, -110f, 0f) { pressable(c, btnUpgrades) {
             pixel.alpha = 255
             nine(c, uiBtn2, btnUpgrades.left, btnUpgrades.top, btnUpgrades.right, btnUpgrades.bottom, 12, UI_S)
             font(pxBold, 40f, CREAM, Paint.Align.LEFT, spacing = 0.08f)
@@ -2321,14 +2412,14 @@ class GameView(ctx: Context) : View(ctx) {
             c.drawText("$wallet", btnUpgrades.right - 30f, btnUpgrades.centerY() + 12f, text)
             icon(c, coin, btnUpgrades.right - 30f - text.measureText("$wallet") - 10f - 40f, btnUpgrades.centerY() - 20f, 40f)
         } }
-        slideIn(c, 4, -110f, 0f) { button(c, btnMenuSettings, "AYARLAR", size = 40f) }
+        slideIn(c, 5, -110f, 0f) { button(c, btnMenuSettings, "AYARLAR", size = 40f) }
 
         // Rekor
         slideIn(c, 6, 0f, 30f) {
             font(pxMed, 24f, MUTED, Paint.Align.LEFT, spacing = 0.14f)
-            shadowText(c, "EN İYİ SÜRE", l, 916f, 2f)
+            shadowText(c, "EN İYİ SÜRE", l, 940f, 2f)
             font(pxBold, 40f, CREAM, Paint.Align.LEFT)
-            shadowText(c, recordText, l, 968f, 3f)
+            shadowText(c, recordText, l, 990f, 3f)
         }
         // Sürüm
         font(pxReg, 24f, MUTED, Paint.Align.RIGHT)
@@ -2496,6 +2587,141 @@ class GameView(ctx: Context) : View(ctx) {
         val w = h * b.width / b.height
         dst.set(x, y, x + w, y + h)
         c.drawBitmap(b, null, dst, pixel)
+    }
+
+    /** Sahnenin resmi: bellekte yalnızca gösterilen resim tutulur (film uzun, resimler büyük). */
+    private fun sceneBitmap(id: Int): Bitmap {
+        sceneBmp[id]?.let { return it }
+        sceneBmp.clear()
+        return raw(id).also { sceneBmp[id] = it }
+    }
+
+    /**
+     * İzlenen sahne. Resim ekranı doldurur ve çok yavaş yana kayar (piksel piksel, yumuşatılmadan); üstünde sahneye göre
+     * kül, yağmur, kıvılcım, kar ya da lanetin yeşil tozu uçuşur; altta yazılar harf harf açılır.
+     */
+    private fun drawScene(c: Canvas) {
+        val sl = slides[slideI]
+        if (sl.image != 0) {
+            val b = sceneBitmap(sl.image)
+            // Resim ekrandan biraz geniş tutulur ve o payda yavaşça kayar (her sahne öbürünün tersine)
+            val sc = maxOf(viewW / b.width, (UI_H - 2f * SCENE_BAR) / b.height) * SCENE_ZOOM
+            val w = b.width * sc; val h = b.height * sc
+            val room = (w - viewW) / 2f
+            val dir = if (slideI % 2 == 0) 1f else -1f
+            // Kayma tam ekran pikseline oturtulur: piksel art titremez
+            val pan = Math.round(dir * room * (minOf(1f, slideAge / SCENE_PAN) * 2f - 1f) * us) / us
+            dst.set((viewW - w) / 2f + pan, (UI_H - h) / 2f, (viewW + w) / 2f + pan, (UI_H + h) / 2f)
+            pixel.colorFilter = null; pixel.alpha = 255
+            c.drawBitmap(b, null, dst, pixel)
+            drawSceneFx(c, sl.fx)
+        }
+        // Sinema şeritleri ve yazının arkasındaki karartma
+        flat.color = 0xFF000000.toInt()
+        c.drawRect(0f, 0f, viewW, SCENE_BAR, flat)
+        c.drawRect(0f, UI_H - SCENE_BAR, viewW, UI_H, flat)
+        if (sl.image == 0) {
+            // Perde başlığı: siyah üstünde numara, ad ve açılan altın çizgi
+            val a = ease((slideAge - SCENE_FADE * 0.5f) / 0.8f)
+            font(pxMed, 34f, GOLD, Paint.Align.CENTER, spacing = 0.3f)
+            text.alpha = (255 * a).toInt()
+            c.drawText(sl.sub, viewW / 2f, UI_H / 2f - 70f, text)
+            font(pxBold, 96f, CREAM, Paint.Align.CENTER, spacing = 0.1f)
+            text.alpha = (255 * a).toInt()
+            c.drawText(sl.title, viewW / 2f, UI_H / 2f + 40f, text)
+            flat.color = GOLD
+            val ln = 260f * ease((slideAge - 0.9f) / 0.9f)
+            c.drawRect(viewW / 2f - ln, UI_H / 2f + 84f, viewW / 2f + ln, UI_H / 2f + 84f + P, flat)
+        } else {
+            if (sceneShadeH != UI_H) {
+                sceneShadeH = UI_H
+                sceneShade.shader = android.graphics.LinearGradient(0f, UI_H - 440f, 0f, UI_H - SCENE_BAR, 0x00000000, 0xEE000000.toInt(), android.graphics.Shader.TileMode.CLAMP)
+            }
+            c.drawRect(0f, UI_H - 440f, viewW, UI_H - SCENE_BAR, sceneShade)
+            // Yazılar: önceki satırlar soluk, yazılan satır açık; harfler sırayla belirir
+            val n = lineI + 1
+            var y = UI_H - SCENE_BAR - 64f - (n - 1) * 66f
+            for (j in 0 until n) {
+                val full = sl.lines[j]
+                val shown = if (j < lineI) full else full.substring(0, lineChars.toInt().coerceIn(0, full.length))
+                font(pxMed, 42f, if (j < lineI) MUTED else CREAM, Paint.Align.LEFT)
+                // Satır ortalanır ama harfler açılırken yerinden oynamaz
+                val x0 = viewW / 2f - text.measureText(full) / 2f
+                shadowText(c, shown, x0, y, 3f)
+                y += 66f
+            }
+        }
+        // Filmin neresinde olunduğu: altta ince altın çizgi
+        flat.color = GOLD_DARK
+        c.drawRect(0f, UI_H - 6f, viewW * (slideI + minOf(1f, slideAge / 10f)) / slides.size, UI_H, flat)
+        // Çıkış düğmesi (kalınan yer saklanır)
+        btnSkip.set(viewW - padR - 200f, SCENE_BAR + 24f, viewW - padR, SCENE_BAR + 104f)
+        pixel.alpha = 170
+        button(c, btnSkip, "ÇIK", size = 30f)
+        pixel.alpha = 255
+        // Sahneler arasında kararma; şimşekli sahnelerde ara ara beyaz parlama
+        val f = if (slideLeave >= 0f) slideLeave / SCENE_FADE else 1f - minOf(1f, slideAge / SCENE_FADE)
+        if (f > 0f) { flat.color = 0xFF000000.toInt(); flat.alpha = (255 * f.coerceIn(0f, 1f)).toInt(); c.drawRect(0f, 0f, viewW, UI_H, flat); flat.alpha = 255 }
+    }
+    private val sceneShade = Paint()
+    private var sceneShadeH = 0f
+
+    /** Sahnenin havası: [fx] türüne göre uçuşan parçacıklar (hepsi piksel ızgarasına oturur). */
+    private fun drawSceneFx(c: Canvas, fx: Int) {
+        if (fx == Story.FX_NONE) return
+        val t = uiTime
+        val n = when (fx) { Story.FX_RAIN, Story.FX_STORM -> 70; Story.FX_SNOW -> 46; else -> 30 }
+        for (k in 0 until n) {
+            val r1 = Terrain.rand(k, 1, 91); val r2 = Terrain.rand(k, 2, 93); val r3 = Terrain.rand(k, 3, 97); val r4 = Terrain.rand(k, 4, 99)
+            var x: Float; var y: Float; var z = if (k % 3 == 0) 6f else 3f; var zh = z
+            when (fx) {
+                Story.FX_RAIN, Story.FX_STORM -> {
+                    // Yağmur: eğik, hızlı çizgiler
+                    val sp = 900f + r3 * 500f
+                    y = (r2 * UI_H + t * sp) % UI_H
+                    x = ((r1 * (viewW + 300f) - y * 0.25f) % (viewW + 300f) + viewW + 300f) % (viewW + 300f) - 150f
+                    z = 3f; zh = 24f + r4 * 24f
+                    flat.color = RAIN; flat.alpha = (50 + 70 * r4).toInt()
+                }
+                Story.FX_SNOW -> {
+                    val sp = 40f + r3 * 60f
+                    y = (r2 * UI_H + t * sp) % UI_H
+                    x = ((r1 * viewW + kotlin.math.sin(t * 0.8f + k) * 30f + t * 14f) % viewW + viewW) % viewW
+                    flat.color = CREAM; flat.alpha = (90 + 110 * r4).toInt()
+                }
+                else -> {
+                    // Kül, kıvılcım, toz: yavaşça yükselip yana süzülür
+                    val sp = (if (fx == Story.FX_EMBER) 46f else 16f) + r3 * 26f
+                    y = ((r2 * UI_H - t * sp + kotlin.math.sin(t * 0.7f + k) * 18f) % UI_H + UI_H) % UI_H
+                    x = ((r1 * viewW + t * sp * 0.8f) % (viewW + 40f)) - 20f
+                    flat.color = when (fx) { Story.FX_EMBER -> EMBER; Story.FX_GREEN -> CURSE; Story.FX_DUST -> GOLD_LIGHT; else -> CREAM }
+                    val tw = 0.6f + 0.4f * kotlin.math.sin(t * 3f + k * 1.7f)
+                    flat.alpha = ((if (fx == Story.FX_ASH) 40 + 70 * r4 else 90 + 130 * r4) * tw).toInt()
+                }
+            }
+            val gx = Math.round(x / 3f) * 3f; val gy = Math.round(y / 3f) * 3f
+            c.drawRect(gx, gy, gx + z, gy + zh, flat)
+        }
+        flat.alpha = 255
+        if (fx == Story.FX_STORM) {
+            // Şimşek: birkaç saniyede bir kısa, çift parlama
+            val ph = (t + slideI * 1.3f) % 5.5f
+            val a = if (ph < 0.08f) 0.5f else if (ph in 0.16f..0.3f) 0.3f * (1f - (ph - 0.16f) / 0.14f) else 0f
+            if (a > 0f) { flat.color = 0xFFDCE8FF.toInt(); flat.alpha = (255 * a).toInt(); c.drawRect(0f, SCENE_BAR, viewW, UI_H - SCENE_BAR, flat); flat.alpha = 255 }
+        }
+    }
+
+    /** Yarıda kalan film: kaldığın yerden mi, baştan mı. */
+    private fun drawStoryAsk(c: Canvas) {
+        val p = panel(c, 760f, 520f)
+        val l = p.left; val t = p.top
+        title(c, "HİKÂYE", p.centerX(), t + 64f + 56f)
+        btnStoryClose.set(p.right - 64f - 96f, t + 50f, p.right - 64f, t + 146f)
+        closeButton(c, btnStoryClose)
+        btnStoryGo.set(l + 64f, t + 190f, l + 696f, t + 310f)
+        btnStoryNew.set(l + 64f, t + 334f, l + 696f, t + 454f)
+        button(c, btnStoryGo, "KALDIĞIN YERDEN", primary = true, size = 38f)
+        button(c, btnStoryNew, "BAŞTAN İZLE", size = 38f)
     }
 
     private fun drawPause(c: Canvas) {
@@ -2686,6 +2912,21 @@ class GameView(ctx: Context) : View(ctx) {
         /** Müzik düzeyleri: menü, oyun ve pencere açıkken oyunun kısılma oranı. */
         /** Müzik kaydırıcısının ray uzunluğu (arayüz birimi). */
         const val VOL_W = 460f
+        // Hikâye: sahnelerde harf hızı (harf/sn), satır bitince bekleme, sahneler arası kararma, sinema şeridi
+        const val MUSIC_STORY = 1f
+        const val SCENE_CPS = 28f
+        const val SCENE_HOLD = 2.2f
+        const val SCENE_FADE = 0.8f
+        const val SCENE_BAR = 40f
+        /** Resim ekrandan bu kadar geniş tutulur; fazlası yavaş kayma payıdır. */
+        const val SCENE_ZOOM = 1.05f
+        /** Kaymanın bir uçtan öbür uca süresi (sn). */
+        const val SCENE_PAN = 16f
+        /** Perde başlığının ekranda kalma süresi (sn). */
+        const val CARD_TIME = 3.6f
+        const val RAIN = 0xFFAFC4DC.toInt()
+        const val EMBER = 0xFFFFA040.toInt()
+        const val CURSE = 0xFF7CFF6A.toInt()
         // Ortam seslerinin düzeyi (efekt düzeyiyle çarpılır)
         const val AMBIENT_MENU = 0.55f
         const val AMBIENT_GAME = 0.4f

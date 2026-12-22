@@ -9,25 +9,28 @@ import android.media.MediaPlayer
  * Çalıcı açılamazsa (ses aygıtı yok, test ortamı) sessizce vazgeçilir: müzik oyunun çalışması için şart değildir.
  */
 class Music(context: Context, ids: IntArray = intArrayOf(R.raw.muzik_menu, R.raw.muzik_oyun)) {
-    private val players = arrayOfNulls<MediaPlayer>(2)
-    private val level = FloatArray(2)
-    private val target = FloatArray(2)
+    private val players = arrayOfNulls<MediaPlayer>(ids.size)
+    private val level = FloatArray(ids.size)
+    private val target = FloatArray(ids.size)
     private var held = true
 
     init {
-        for (i in 0..1) players[i] = try {
+        for (i in ids.indices) players[i] = try {
             MediaPlayer.create(context, ids[i])?.apply { isLooping = true; setVolume(0f, 0f) }
         } catch (e: Exception) { null }
     }
 
     /** İstenen düzeyler (0..1): menü parçası ve oyun parçası. */
-    fun aim(menu: Float, game: Float) { target[MENU] = menu; target[GAME] = game }
+    fun aim(menu: Float, game: Float) { target.fill(0f); target[MENU] = menu; target[GAME] = game }
+
+    /** Hikâye filmi: yalnızca [track]. hikâye parçası çalar (0, 1, 2...), öbürleri susar. */
+    fun story(track: Int, vol: Float) { target.fill(0f); val i = STORY + track; if (i < target.size) target[i] = vol }
 
     /** Her karede çağrılır: düzeyleri hedefe doğru kaydırır, susan parçayı duraklatır, sesi gelen parçayı başlatır. */
     fun update(dt: Float) {
         if (held) return
         val step = dt / FADE
-        for (i in 0..1) {
+        for (i in players.indices) {
             val p = players[i] ?: continue
             val t = target[i]
             if (level[i] == t && (t > 0f) == p.isPlayingSafe()) continue
@@ -48,15 +51,16 @@ class Music(context: Context, ids: IntArray = intArrayOf(R.raw.muzik_menu, R.raw
     }
 
     /** Uygulama öne geldi: düzeyler sıfırdan yeniden açılır. */
-    fun release() { held = false; level[MENU] = 0f; level[GAME] = 0f }
+    fun release() { held = false; level.fill(0f) }
 
     fun close() {
-        for (i in 0..1) { try { players[i]?.release() } catch (e: Exception) {}; players[i] = null }
+        for (i in players.indices) { try { players[i]?.release() } catch (e: Exception) {}; players[i] = null }
     }
 
     companion object {
         const val MENU = 0
         const val GAME = 1
+        const val STORY = 2
         /** Sesin tam açılma ya da kısılma süresi (saniye). */
         const val FADE = 1.2f
     }
