@@ -1,5 +1,6 @@
-Oyun içi göstergeler de taş ve demir oldu.
+Arayüz canlandı.
 
-- Joystick: yarı saydam demir halka, basınca parlayan altın göbek
-- Süre üst ortada taş levhada
-- Sikke ve öldürme sayaçları tek levhada
+- Seviye atlayınca kartlar sırayla gelir; seçilen kart parlar
+- Düğmeler basınca çöker, parmak kalkınca çalışır
+- Pencereler ve ana menü animasyonla açılır
+- Oyun bitti sayıları sayarak çıkar; can çubuğu, sayaçlar ve joystick tepki verir

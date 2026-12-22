@@ -99,6 +99,42 @@ class GameView(ctx: Context) : View(ctx) {
     private var hpText = ""
     private var secShown = -1
     private var timeText = ""
+
+    // ---------------------------------------------------------------- arayüz animasyonları
+    /** Arayüz saati (gerçek zaman; oyun dursa da akar). */
+    private var uiTime = 0f
+    /** Bu karenin arayüz adımı. */
+    private var uiDt = 0f
+    /** Sınamalar için: 0'dan büyükse her kare bu kadar ilerler (gerçek saat yerine). */
+    private var uiStep = -1f
+    /** Açık ekranın yaşı (sn): pencereler bununla açılır. */
+    private var screenAge = 0f
+    private var shownScreen = Screen.MENU
+    // Basılı tutulan parmak: düğmeler basılıyken çöker, parmak aynı düğmenin üstünde kalkınca çalışır
+    private var pressId = -1
+    private var pressHeld = false
+    private var pressX = -1e9f; private var pressY = -1e9f
+    private var curX = -1e9f; private var curY = -1e9f
+    private var pressT = 0f
+    private var pressScreen = Screen.MENU
+    private var uiTint: android.graphics.ColorFilter? = null
+    private val pressTint = android.graphics.LightingColorFilter(0xFFBDBDBD.toInt(), 0)
+    // Seviye atlama: kartların geliş yaşı, seçilen kart ve seçim animasyonunun yaşı
+    private var offerAge = 0f
+    private var pickJ = -1
+    private var pickT = 0f
+    // Ayar anahtarlarının topuzları (0 kapalı .. 1 açık), yumuşak kayar
+    private var knobFps = -1f
+    private var knobMusic = -1f
+    // Gösterge: can azalınca geride kalan açık şerit, yumuşak dolan ruh çubuğu, sayaç zıplamaları, joystick
+    private var hpGhost = 1f
+    private var xpShown = 0f
+    private var coinBump = 0f
+    private var killBump = 0f
+    private var stickT = 0f
+    // Yükseltme: alınınca parlama, sikke yetmeyince düğmenin sallanması
+    private var buyT = 0f
+    private var denyT = 0f
     private var killsShown = -1
     private var killsText = ""
     private var coinsShown = -1
@@ -357,7 +393,8 @@ class GameView(ctx: Context) : View(ctx) {
         val lv = upLevel[k]
         if (lv >= World.UP_MAX) return
         val cost = World.UP_COST[lv]
-        if (wallet < cost) return
+        if (wallet < cost) { denyT = 1f; return }
+        buyT = 1f
         wallet -= cost
         upLevel[k] = lv + 1
         prefs.edit().putInt("wallet", wallet).putInt("up$k", upLevel[k]).apply()
@@ -377,6 +414,7 @@ class GameView(ctx: Context) : View(ctx) {
         world.upgrade(upLevel[World.UP_HP], upLevel[World.UP_ARMOR], upLevel[World.UP_SPEED], upLevel[World.UP_ATTACK])
         banked = false
         hpShown = -1; secShown = -1; killsShown = -1; coinsShown = -1; levelShown = -1
+        hpGhost = 1f; xpShown = 0f; coinBump = 0f; killBump = 0f; pickJ = -1
         screen = Screen.GAME
     }
 
@@ -431,7 +469,14 @@ class GameView(ctx: Context) : View(ctx) {
                     setVolume(volAt(x), save = false)
                     return true
                 }
-                if (screen != Screen.GAME) { menuTap(x, y); return true }
+                if (screen != Screen.GAME) {
+                    // Pencerelerde düğme basılınca çöker, parmak kalkınca çalışır
+                    if (pressId == -1) {
+                        pressId = e.getPointerId(i); pressHeld = true; pressScreen = screen
+                        pressX = x; pressY = y; curX = x; curY = y
+                    }
+                    return true
+                }
                 if (pauseBtn.contains(x, y)) { screen = Screen.PAUSE; releaseStick(); return true }
                 // Joystick'e ya da yakın çevresine basılınca tutulur
                 if (stickPointer == -1 && hypot(x - stick.centerX, y - stick.centerY) < STICK_BASE * STICK_REACH) {
@@ -443,6 +488,8 @@ class GameView(ctx: Context) : View(ctx) {
             MotionEvent.ACTION_MOVE -> {
                 val vi = e.findPointerIndex(volPointer)
                 if (volPointer != -1 && vi >= 0) setVolume(volAt(e.getX(vi) / us), save = false)
+                val pi = e.findPointerIndex(pressId)
+                if (pressId != -1 && pi >= 0) { curX = e.getX(pi) / us; curY = e.getY(pi) / us }
                 val idx = e.findPointerIndex(stickPointer)
                 if (stickPointer != -1 && idx >= 0) {
                     stick.touch(e.getX(idx) / us, e.getY(idx) / us)
@@ -452,8 +499,14 @@ class GameView(ctx: Context) : View(ctx) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 if (e.getPointerId(i) == stickPointer) releaseStick()
                 if (e.getPointerId(i) == volPointer) { volPointer = -1; setVolume(musicVol, save = true) }
+                if (e.getPointerId(i) == pressId) {
+                    pressId = -1; pressHeld = false
+                    curX = e.getX(i) / us; curY = e.getY(i) / us
+                    // Ekran arada değişmediyse ve parmak bastığı düğmenin üstünde kalktıysa düğme çalışır
+                    if (screen == pressScreen) menuTap()
+                }
             }
-            MotionEvent.ACTION_CANCEL -> { releaseStick(); if (volPointer != -1) { volPointer = -1; setVolume(musicVol, save = true) } }
+            MotionEvent.ACTION_CANCEL -> { pressId = -1; pressHeld = false; curX = -1e9f; releaseStick(); if (volPointer != -1) { volPointer = -1; setVolume(musicVol, save = true) } }
         }
         return true
     }
@@ -468,45 +521,45 @@ class GameView(ctx: Context) : View(ctx) {
     /** Kaydırıcıda [x] konumunun (arayüz birimi) karşılığı olan düzey. */
     private fun volAt(x: Float): Int = Math.round((x - volBar.left) / volBar.width() * 100f)
 
-    private fun menuTap(x: Float, y: Float) {
+    private fun menuTap() {
         when (screen) {
             Screen.UPGRADES -> {
-                if (btnClose.contains(x, y)) screen = Screen.MENU
-                else if (upBuy[0].contains(x, y)) buy(upSel)
+                if (hit(btnClose)) screen = Screen.MENU
+                else if (hit(upBuy[0])) buy(upSel)
                 else for (k in 0 until World.UP_COUNT) {
                     // Yuvaya (ve altındaki ada) dokununca seçilir
                     val s0 = upCards[k]
-                    if (x >= s0.left - 20f && x <= s0.right + 20f && y >= s0.top - 20f && y <= s0.bottom + 70f) upSel = k
+                    rect.set(s0.left - 20f, s0.top - 20f, s0.right + 20f, s0.bottom + 70f)
+                    if (hit(rect)) upSel = k
                 }
             }
             Screen.MENU -> when {
-                btnPlay.contains(x, y) -> newGame()
-                btnUpgrades.contains(x, y) -> screen = Screen.UPGRADES
-                btnMenuSettings.contains(x, y) -> { settingsFrom = Screen.MENU; screen = Screen.SETTINGS }
+                hit(btnPlay) -> newGame()
+                hit(btnUpgrades) -> screen = Screen.UPGRADES
+                hit(btnMenuSettings) -> { settingsFrom = Screen.MENU; screen = Screen.SETTINGS }
             }
             Screen.PAUSE -> when {
-                btnResume.contains(x, y) -> screen = Screen.GAME
-                btnSettings.contains(x, y) -> { settingsFrom = Screen.PAUSE; screen = Screen.SETTINGS }
-                btnToMenu.contains(x, y) -> openMenu()
+                hit(btnResume) -> screen = Screen.GAME
+                hit(btnSettings) -> { settingsFrom = Screen.PAUSE; screen = Screen.SETTINGS }
+                hit(btnToMenu) -> openMenu()
             }
-            Screen.OVER -> if (btnAgain.contains(x, y)) newGame() else if (btnToMenu.contains(x, y)) openMenu()
-            Screen.LEVELUP -> for (j in 0 until world.offerCount) if (cards[j].contains(x, y)) {
-                world.pick(j)
-                // Bir kerede birden çok seviye atlandıysa pencere yeni seçeneklerle açık kalır
-                if (world.pendingChoices == 0) screen = Screen.GAME
+            Screen.OVER -> if (hit(btnAgain)) newGame() else if (hit(btnToMenu)) openMenu()
+            // Kartlar yerine oturmadan ve bir seçim sürerken dokunma sayılmaz; seçilen kart parlar, sonra yetenek alınır
+            Screen.LEVELUP -> if (pickJ == -1 && offerAge >= CARDS_READY) for (j in 0 until world.offerCount) if (hit(cards[j])) {
+                pickJ = j; pickT = 0f
                 break
             }
             Screen.SETTINGS -> when {
-                btnClose.contains(x, y) -> screen = settingsFrom
-                rowFps.contains(x, y) -> {
+                hit(btnClose) -> screen = settingsFrom
+                hit(rowFps) -> {
                     showFps = !showFps
                     prefs.edit().putBoolean("fps", showFps).apply()
                 }
-                rowMusic.contains(x, y) -> {
+                hit(rowMusic) -> {
                     musicOn = !musicOn
                     prefs.edit().putBoolean("music", musicOn).apply()
                 }
-                btnUpdate.contains(x, y) -> when (Updater.state) {
+                hit(btnUpdate) -> when (Updater.state) {
                     is UpdateState.Available -> Updater.install(context)
                     is UpdateState.Downloading, is UpdateState.Installing, is UpdateState.Checking -> {}
                     else -> Updater.check(force = true)
@@ -514,6 +567,45 @@ class GameView(ctx: Context) : View(ctx) {
             }
             Screen.GAME -> {}
         }
+    }
+
+    /** Parmak bu düğmeye basıp yine bu düğmenin üstünde mi kalktı? */
+    private fun hit(r: RectF) = r.contains(pressX, pressY) && r.contains(curX, curY)
+
+    /** Düğmenin basılma miktarı (0..1): basılıyken çöker, bırakınca yumuşakça geri gelir. */
+    private fun pressOf(r: RectF): Float =
+        if (screen == pressScreen && r.contains(pressX, pressY) && (!pressHeld || r.contains(curX, curY))) pressT else 0f
+
+    /** [draw] ile çizilen düğmeyi basılma miktarına göre küçültüp aşağı iter ve koyulaştırır. */
+    private inline fun pressable(c: Canvas, r: RectF, draw: () -> Unit) {
+        val p = pressOf(r)
+        if (p < 0.02f) { draw(); return }
+        c.save()
+        val sc = 1f - 0.05f * p
+        c.translate(0f, 5f * p)
+        c.scale(sc, sc, r.centerX(), r.centerY())
+        if (p > 0.35f) uiTint = pressTint
+        draw()
+        uiTint = null
+        c.restore()
+    }
+
+    /** Yavaşlayarak duran geçiş (0..1). */
+    private fun ease(t: Float): Float { val u = 1f - t.coerceIn(0f, 1f); return 1f - u * u * u }
+
+    /** Hedefi biraz aşıp geri oturan geçiş (0..1): pencereler ve kartlar bununla "yerine oturur". */
+    private fun back(t: Float): Float { val u = t.coerceIn(0f, 1f) - 1f; return 1f + 2.70158f * u * u * u + 1.70158f * u * u }
+
+    /** Sırayla gelen parçalar: [order] sırasındaki parça gecikmeyle belirir ve (dx, dy) kadar öteden kayarak gelir. */
+    private inline fun slideIn(c: Canvas, order: Int, dx: Float, dy: Float, draw: () -> Unit) {
+        val t = (screenAge - order * 0.06f) / 0.34f
+        if (t >= 1f) { draw(); return }
+        if (t <= 0f) return
+        val e = ease(t)
+        c.saveLayerAlpha(0f, 0f, viewW, UI_H, (255 * minOf(1f, t * 1.8f)).toInt())
+        c.translate(dx * (1f - e), dy * (1f - e))
+        draw()
+        c.restore()
     }
 
     // ---------------------------------------------------------------- kare
@@ -531,6 +623,31 @@ class GameView(ctx: Context) : View(ctx) {
             if (world.over) { saveRecord(); bank(); screen = Screen.OVER; releaseStick() }
             else if (world.pendingChoices > 0) { screen = Screen.LEVELUP; releaseStick() }
         }
+
+        // Arayüz saati ve geçişler
+        val udt = if (uiStep > 0f) uiStep else dt.coerceAtMost(0.05f)
+        uiDt = udt
+        uiTime += udt
+        if (screen == Screen.LEVELUP && pickJ >= 0) {
+            pickT += udt
+            if (pickT >= PICK_TIME) {
+                world.pick(pickJ)
+                pickJ = -1
+                // Bir kerede birden çok seviye atlandıysa yeni kartlar baştan gelir
+                if (world.pendingChoices == 0) screen = Screen.GAME else offerAge = 0f
+            }
+        }
+        if (screen != shownScreen) {
+            shownScreen = screen; screenAge = 0f
+            if (screen == Screen.LEVELUP) { offerAge = 0f; pickJ = -1 }
+        } else { screenAge += udt; offerAge += udt }
+        pressT = if (pressHeld) minOf(1f, pressT + udt * 16f) else maxOf(0f, pressT - udt * 7f)
+        coinBump = maxOf(0f, coinBump - udt * 4f); killBump = maxOf(0f, killBump - udt * 4f)
+        buyT = maxOf(0f, buyT - udt * 2.2f); denyT = maxOf(0f, denyT - udt * 2.6f)
+        stickT += ((if (stickPointer != -1) 1f else 0f) - stickT) * minOf(1f, udt * 16f)
+        val kf = if (showFps) 1f else 0f; val km = if (musicOn) 1f else 0f
+        knobFps = if (knobFps < 0f) kf else knobFps + (kf - knobFps) * minOf(1f, udt * 16f)
+        knobMusic = if (knobMusic < 0f) km else knobMusic + (km - knobMusic) * minOf(1f, udt * 16f)
 
         val inMenu = screen == Screen.MENU || screen == Screen.UPGRADES || (screen == Screen.SETTINGS && settingsFrom == Screen.MENU)
         // Müzik: menüde menü parçası; oyunda oyun parçası, pencere açıkken (duraklatma, oyun bitti) kısılır
@@ -570,6 +687,24 @@ class GameView(ctx: Context) : View(ctx) {
         c.scale(us, us)
         // Pencere açıkken oyun arayüzü gizlenir (tasarımdaki gibi)
         if (screen == Screen.GAME) drawHud(c)
+        if (screen != Screen.GAME && screen != Screen.MENU) {
+            // Pencerenin arkası yumuşakça kararır
+            val over = screen == Screen.OVER
+            val dimC = if (over) DIM_OVER else DIM
+            flat.color = dimC
+            flat.alpha = ((dimC ushr 24) * ease(screenAge / (if (over) 0.5f else 0.2f))).toInt()
+            c.drawRect(0f, 0f, viewW, UI_H, flat)
+            flat.alpha = 255
+        }
+        // Pencere küçükten büyüyerek, hafifçe aşıp yerine oturarak açılır (oyun bitti penceresi daha ağır iner)
+        val openT = screenAge / (if (screen == Screen.OVER) 0.42f else 0.24f)
+        val opening = openT < 1f && (screen == Screen.PAUSE || screen == Screen.SETTINGS || screen == Screen.OVER || screen == Screen.UPGRADES)
+        if (opening) {
+            c.saveLayerAlpha(0f, 0f, viewW, UI_H, (255 * minOf(1f, openT * 2.4f)).toInt())
+            val sc = 0.9f + 0.1f * back(openT)
+            c.scale(sc, sc, viewW / 2f, UI_H / 2f)
+            if (screen == Screen.OVER) c.translate(0f, -60f * (1f - ease(openT)))
+        }
         when (screen) {
             Screen.PAUSE -> drawPause(c)
             Screen.SETTINGS -> drawSettings(c)
@@ -579,6 +714,7 @@ class GameView(ctx: Context) : View(ctx) {
             Screen.UPGRADES -> drawUpgrades(c)
             Screen.GAME -> {}
         }
+        if (opening) c.restore()
         c.restore()
 
         if (running) postInvalidateOnAnimation()
@@ -1522,8 +1658,16 @@ class GameView(ctx: Context) : View(ctx) {
         val hpT = gy + 44f; val xpT = gy + 122f
         nine(c, uiBar1, bl, hpT, bl + HUD_HP_W, hpT + 62f, 9, 2.6f)
         nine(c, uiBar2, bl, xpT, bl + HUD_XP_W, xpT + 50f, 8, 2.5f)
-        hudFill(c, bl + 26f, hpT + 20f, HUD_HP_W - 48f, 22f, w.hero.hp / w.maxHp, HP_LIGHT, HP_RED, HP_DEEP)
-        hudFill(c, bl + 26f, xpT + 17f, HUD_XP_W - 46f, 16f, w.xp / w.xpNeed().toFloat(), SOUL_LIGHT, SOUL, SOUL_DEEP)
+        // Can azalınca kaybedilen kısım açık renkli bir şerit olarak kalır ve yavaşça erir; ruh çubuğu yumuşak dolar
+        val hpF = (w.hero.hp / w.maxHp).coerceIn(0f, 1f)
+        hpGhost = if (hpGhost < hpF) hpF else maxOf(hpF, hpGhost - uiDt * 0.28f)
+        if (hpGhost > hpF) hudFill(c, bl + 26f, hpT + 20f, HUD_HP_W - 48f, 22f, hpGhost, CREAM, HP_LIGHT, HP_RED)
+        // Can azken dolgu nabız gibi atar
+        val low = hpF < 0.3f && ((uiTime * 3.2f).toInt() and 1) == 0
+        hudFill(c, bl + 26f, hpT + 20f, HUD_HP_W - 48f, 22f, hpF, HP_LIGHT, if (low) HP_LIGHT else HP_RED, HP_DEEP)
+        val xpF = w.xp / w.xpNeed().toFloat()
+        xpShown = if (xpF < xpShown) xpF else xpShown + (xpF - xpShown) * minOf(1f, uiDt * 9f)
+        hudFill(c, bl + 26f, xpT + 17f, HUD_XP_W - 46f, 16f, xpShown, SOUL_LIGHT, SOUL, SOUL_DEEP)
         dst.set(pl, gy, pl + uiAvatar.width * av, gy + uiAvatar.height * av)
         c.drawBitmap(uiAvatar, null, dst, pixel)
         font(pxMed, 26f, CREAM, Paint.Align.RIGHT)
@@ -1560,11 +1704,14 @@ class GameView(ctx: Context) : View(ctx) {
         var cx = plateR - 34f
         c.drawText(killsText, cx, by + 14f, text)
         cx -= kw + 10f
-        icon(c, skull, cx - 40f, by - 24f, 48f)
+        // Sayı artınca simge kısa bir an büyür
+        val kb = 48f * (1f + 0.32f * killBump)
+        icon(c, skull, cx - 16f - kb / 2f, by - kb / 2f, kb)
         cx -= 46f + 34f
         c.drawText(coinsText, cx, by + 14f, text)
         cx -= cw + 10f
-        icon(c, coin, cx - 48f, by - 24f, 48f)
+        val cb = 48f * (1f + 0.32f * coinBump)
+        icon(c, coin, cx - 24f - cb / 2f, by - cb / 2f, cb)
 
         if (Updater.state is UpdateState.Available) {
             font(pxMed, 28f, GOLD, Paint.Align.RIGHT)
@@ -1576,14 +1723,15 @@ class GameView(ctx: Context) : View(ctx) {
         val kx = ox + stick.x * STICK_TRAVEL
         val ky = oy + stick.y * STICK_TRAVEL
         // Taban: yarı saydam demir halka (arkası görünsün), topuz: aynı halkanın küçüğü, ortası altın
-        pixel.colorFilter = null; pixel.alpha = 150
+        pixel.colorFilter = null; pixel.alpha = (150 + 70 * stickT).toInt()
         val br = STICK_BASE + 14f
         dst.set(ox - br, oy - br * uiRing.height / uiRing.width, ox + br, oy + br * uiRing.height / uiRing.width)
         c.drawBitmap(uiRing, null, dst, pixel)
         fill.color = SHADOW
         c.drawCircle(kx, ky + 8f, STICK_KNOB, fill)
         pixel.alpha = 255
-        val kr = STICK_KNOB + 12f
+        // Topuz tutulunca hafifçe büyür
+        val kr = STICK_KNOB + 12f + 9f * stickT
         dst.set(kx - kr, ky - kr * uiRing.height / uiRing.width, kx + kr, ky + kr * uiRing.height / uiRing.width)
         c.drawBitmap(uiRing, null, dst, pixel)
         // Topuzun göbeği: basılıyken parlar
@@ -1602,8 +1750,8 @@ class GameView(ctx: Context) : View(ctx) {
         if (hp != hpShown || max != maxShown) { hpShown = hp; maxShown = max; hpText = "$hp / $max" }
         val sec = w.time.toInt()
         if (sec != secShown) { secShown = sec; timeText = clock(sec) }
-        if (w.kills != killsShown) { killsShown = w.kills; killsText = w.kills.toString() }
-        if (w.coins != coinsShown) { coinsShown = w.coins; coinsText = w.coins.toString() }
+        if (w.kills != killsShown) { if (killsShown >= 0) killBump = 1f; killsShown = w.kills; killsText = w.kills.toString() }
+        if (w.coins != coinsShown) { if (coinsShown >= 0) coinBump = 1f; coinsShown = w.coins; coinsText = w.coins.toString() }
         if (w.level != levelShown) { levelShown = w.level; levelText = "Sv ${w.level}" }
     }
 
@@ -1625,7 +1773,7 @@ class GameView(ctx: Context) : View(ctx) {
     private fun nine(c: Canvas, b: Bitmap, l: Float, t: Float, r: Float, bt: Float, m: Int, sc: Float) {
         val w = b.width; val h = b.height
         val e = minOf(m * sc, (r - l) / 2f, (bt - t) / 2f)
-        pixel.colorFilter = null
+        pixel.colorFilter = uiTint
         val sx = intArrayOf(0, m, w - m, w); val sy = intArrayOf(0, m, h - m, h)
         val dx = floatArrayOf(l, l + e, r - e, r); val dy = floatArrayOf(t, t + e, bt - e, bt)
         for (j in 0..2) for (i in 0..2) {
@@ -1638,7 +1786,7 @@ class GameView(ctx: Context) : View(ctx) {
 
     /** Görseli olduğu gibi (uzatarak) dikdörtgene çizer. */
     private fun stretch(c: Canvas, b: Bitmap, l: Float, t: Float, r: Float, bt: Float) {
-        pixel.colorFilter = null
+        pixel.colorFilter = uiTint
         dst.set(l, t, r, bt)
         c.drawBitmap(b, null, dst, pixel)
     }
@@ -1655,7 +1803,7 @@ class GameView(ctx: Context) : View(ctx) {
     }
 
     /** Kapat düğmesi: taş çerçeve içinde çarpı. */
-    private fun closeButton(c: Canvas, r: RectF) {
+    private fun closeButton(c: Canvas, r: RectF) = pressable(c, r) {
         pixel.alpha = 255
         nine(c, uiClose, r.left, r.top, r.right, r.bottom, 12, UI_S)
         flat.color = CREAM
@@ -1729,9 +1877,7 @@ class GameView(ctx: Context) : View(ctx) {
         c.drawBitmap(b, null, dst, pixel)
     }
 
-    private fun panel(c: Canvas, w: Float, h: Float, dim: Int = DIM): RectF {
-        flat.color = dim
-        c.drawRect(0f, 0f, viewW, UI_H, flat)
+    private fun panel(c: Canvas, w: Float, h: Float): RectF {
         val l = (viewW - w) / 2f; val t = (UI_H - h) / 2f
         rect.set(l, t, l + w, t + h)
         pixel.alpha = 255
@@ -1745,12 +1891,34 @@ class GameView(ctx: Context) : View(ctx) {
     }
 
     /** Düğme: altın çerçeveli; [primary] ise altın dolgulu ve altı gölgeli. */
-    private fun button(c: Canvas, r: RectF, label: String, primary: Boolean = false, size: Float = 42f) {
+    private fun button(c: Canvas, r: RectF, label: String, primary: Boolean = false, size: Float = 42f) = pressable(c, r) {
         // Ana düğme altın kakmalı taş, ikincil düğme demir çerçeveli taş
         pixel.alpha = 255
         nine(c, if (primary) uiBtn1 else uiBtn2, r.left, r.top, r.right, r.bottom, 12, UI_S)
+        if (primary) shine(c, r)
         font(pxBold, size, if (primary) GOLD_LIGHT else CREAM, Paint.Align.CENTER, spacing = 0.08f)
         c.drawText(label, r.centerX(), r.centerY() + size * 0.34f, text)
+    }
+
+    /** Ana düğmenin üstünden arada bir geçen ışık: eğik, basamaklı ince bir parıltı (piksel tarzı). */
+    private fun shine(c: Canvas, r: RectF) {
+        val t = (uiTime % SHINE_EVERY) / SHINE_TIME
+        if (t >= 1f) return
+        c.save()
+        c.clipRect(r.left + 15f, r.top + 15f, r.right - 15f, r.bottom - 15f)
+        val x = r.left - 120f + (r.width() + 240f) * t
+        flat.color = GOLD_LIGHT
+        val h = r.height(); val rows = 8
+        for (j in 0 until rows) {
+            val y0 = r.top + h * j / rows
+            val sx = x - (j - rows / 2) * P
+            flat.alpha = 46
+            c.drawRect(sx, y0, sx + 54f, y0 + h / rows, flat)
+            flat.alpha = 34
+            c.drawRect(sx + 72f, y0, sx + 84f, y0 + h / rows, flat)
+        }
+        flat.alpha = 255
+        c.restore()
     }
 
     /**
@@ -1759,51 +1927,129 @@ class GameView(ctx: Context) : View(ctx) {
      */
     private fun drawLevelUp(c: Canvas) {
         val w = world
-        flat.color = DIM
-        c.drawRect(0f, 0f, viewW, UI_H, flat)
+        val age = offerAge
+        // Seviye atlanınca kısa bir altın parlama
+        if (age < 0.35f) {
+            flat.color = GOLD_LIGHT; flat.alpha = (96 * (1f - age / 0.35f)).toInt()
+            c.drawRect(0f, 0f, viewW, UI_H, flat)
+            flat.alpha = 255
+        }
+        // Başlık büyükten küçülerek yerine oturur; iki yanında açılan altın çizgiler
+        val te = back(age / 0.32f)
+        val ts = 1.7f - 0.7f * te
+        c.save()
+        c.scale(ts, ts, viewW / 2f, 168f)
         font(pxBold, 72f, GOLD, Paint.Align.CENTER, spacing = 0.06f)
+        text.alpha = (255 * minOf(1f, age / 0.12f)).toInt()
         shadowText(c, "SEVİYE ${w.level}", viewW / 2f, 190f, 4f)
+        val tw = text.measureText("SEVİYE ${w.level}") / 2f + 36f
+        c.restore()
+        val le = ease((age - 0.18f) / 0.4f)
+        if (le > 0f) {
+            flat.color = GOLD
+            c.drawRect(viewW / 2f - tw - 260f * le, 162f, viewW / 2f - tw, 162f + P, flat)
+            c.drawRect(viewW / 2f + tw, 162f, viewW / 2f + tw + 260f * le, 162f + P, flat)
+            flat.color = GOLD_LIGHT
+            c.drawRect(viewW / 2f - tw - 260f * le - P, 162f - P, viewW / 2f - tw - 260f * le + P, 162f + 2f * P, flat)
+            c.drawRect(viewW / 2f + tw + 260f * le - P, 162f - P, viewW / 2f + tw + 260f * le + P, 162f + 2f * P, flat)
+        }
         font(pxMed, 32f, CREAM, Paint.Align.CENTER)
-        shadowText(c, "Bir yetenek seç", viewW / 2f, 246f, 2f)
+        text.alpha = (255 * ease((age - 0.3f) / 0.3f)).toInt()
+        if (text.alpha > 0) shadowText(c, "Bir yetenek seç", viewW / 2f, 246f, 2f)
 
         val n = w.offerCount
         val total = n * CARD_W + (n - 1) * CARD_GAP
         var x = (viewW - total) / 2f
         val top = 310f
+        val pk = if (pickJ >= 0) pickT / PICK_TIME else 0f
         for (j in 0 until n) {
-            val k = w.offer[j]
             val r = cards[j]
-            val lv = w.power[k]
-            val final = lv + 1 == World.MAX_POWER
             r.set(x, top, x + CARD_W, top + CARD_H)
-            // Nihai hâle dönüşecek kartın çevresi ruh renginde parlar
-            if (final) box(c, x - 8f, top - 8f, x + CARD_W + 8f, top + CARD_H + 8f, SOUL)
-            pixel.alpha = 255
-            nine(c, uiWindow, x, top, x + CARD_W, top + CARD_H, 26, UI_S)
-            // Simge: taş bir yuvanın içinde
-            val ic = 160f
-            val ix = x + (CARD_W - ic) / 2f; val iy = top + 62f
-            nine(c, uiSlot, ix - 34f, iy - 34f, ix + ic + 34f, iy + ic + 34f, 14, UI_S)
-            pixel.colorFilter = null; pixel.alpha = 255
-            dst.set(ix, iy, ix + ic, iy + ic)
-            c.drawBitmap(skillIcons[k], null, dst, pixel)
-            font(pxBold, 40f, if (final) SOUL else CREAM, Paint.Align.CENTER)
-            c.drawText(if (final) POWER_FINAL[k] else POWER_NAME[k], x + CARD_W / 2f, top + 312f, text)
-            font(pxReg, 25f, MUTED, Paint.Align.CENTER)
-            wrapped(c, if (final) POWER_FINAL_TEXT[k] else if (lv == 0) POWER_TEXT[k] else POWER_UP_TEXT[k], x + CARD_W / 2f, top + 352f, CARD_W - 84f, 30f)
-            font(pxMed, 24f, if (final) SOUL else GOLD, Paint.Align.CENTER, spacing = 0.1f)
-            c.drawText(if (final) "NİHAİ HÂL" else if (lv == 0) "YENİ" else "KADEME ${lv + 1}", x + CARD_W / 2f, top + 418f, text)
-            // Kademe noktaları: dolular eldeki kademe, açık renkli bu seçimle gelecek olan; sonuncusu nihai hâldir
-            val dot = 22f; val gap = 12f
-            var dx = x + (CARD_W - (World.MAX_POWER * dot + (World.MAX_POWER - 1) * gap)) / 2f
-            for (m in 0 until World.MAX_POWER) {
-                val last = m == World.MAX_POWER - 1
-                flat.color = if (m < lv) GOLD else if (m == lv) (if (last) SOUL else GOLD_LIGHT) else INK
-                c.drawRect(dx, top + 434f, dx + dot, top + 434f + dot, flat)
-                if (m > lv) { flat.color = if (last) SOUL_DEEP else GOLD_DARK; c.drawRect(dx, top + 434f + dot - 4f, dx + dot, top + 434f + dot, flat) }
-                dx += dot + gap
+            // Kartlar sırayla, aşağıdan yükselip hafifçe aşarak yerine oturur
+            val t = (age - CARD_DELAY - j * CARD_STAGGER) / CARD_IN
+            if (t > 0f) {
+                val e = back(t)
+                var dy = (1f - e) * 190f
+                var sc = 0.86f + 0.14f * ease(t)
+                var alpha = minOf(1f, t * 2.6f)
+                // Yerine oturunca hafifçe süzülür
+                if (t >= 1f) dy += kotlin.math.sin(uiTime * 1.9f + j * 1.7f) * 5f
+                var glow = 0f
+                if (pickJ >= 0) {
+                    if (j == pickJ) {
+                        // Seçilen kart büyür ve parlar
+                        sc *= 1f + 0.09f * back(pk / 0.6f)
+                        dy -= 16f * ease(pk / 0.6f)
+                        glow = kotlin.math.sin(minOf(1f, pk) * Math.PI.toFloat())
+                    } else {
+                        // Diğerleri solup aşağı düşer
+                        alpha *= 1f - ease(pk / 0.7f)
+                        dy += 110f * pk * pk
+                        sc *= 1f - 0.08f * pk
+                    }
+                } else {
+                    val pr = pressOf(r)
+                    sc *= 1f - 0.04f * pr
+                }
+                if (alpha > 0.01f) {
+                    if (alpha < 1f) c.saveLayerAlpha(x - 60f, top - 80f, x + CARD_W + 60f, UI_H, (255 * alpha).toInt()) else c.save()
+                    c.translate(0f, dy)
+                    c.scale(sc, sc, x + CARD_W / 2f, top + CARD_H / 2f)
+                    drawCard(c, j, x, top, t, glow)
+                    c.restore()
+                }
             }
             x += CARD_W + CARD_GAP
+        }
+    }
+
+    /** Tek yetenek kartı (x, top) köşesine; [t] kartın geliş ilerlemesi, [glow] seçilince parlama (0..1). */
+    private fun drawCard(c: Canvas, j: Int, x: Float, top: Float, t: Float, glow: Float) {
+        val w = world
+        val k = w.offer[j]
+        val lv = w.power[k]
+        val final = lv + 1 == World.MAX_POWER
+        val beat = 0.5f + 0.5f * kotlin.math.sin(uiTime * 4.2f)
+        // Nihai hâle dönüşecek kartın çevresi ruh renginde nabız gibi atar; seçilen kartın çevresi altınla parlar
+        if (final) { val g = 8f + 5f * beat; box(c, x - g, top - g, x + CARD_W + g, top + CARD_H + g, SOUL) }
+        if (glow > 0f) { val g = 6f + 14f * glow; box(c, x - g, top - g, x + CARD_W + g, top + CARD_H + g, GOLD_LIGHT) }
+        pixel.alpha = 255
+        nine(c, uiWindow, x, top, x + CARD_W, top + CARD_H, 26, UI_S)
+        // Simge: taş bir yuvanın içinde; yerine otururken büyüyerek belirir, sonra hafifçe süzülür
+        val ic = 160f
+        val ix = x + (CARD_W - ic) / 2f; val iy = top + 62f
+        nine(c, uiSlot, ix - 34f, iy - 34f, ix + ic + 34f, iy + ic + 34f, 14, UI_S)
+        pixel.colorFilter = null; pixel.alpha = 255
+        val pop = back((t - 0.55f) / 0.7f)
+        if (pop > 0f) {
+            val hs = ic / 2f * pop * (1f + 0.12f * glow)
+            val fy = if (t >= 1f) Math.round(kotlin.math.sin(uiTime * 2.6f + j * 2.1f) * 1.4f) * 3f else 0f
+            dst.set(ix + ic / 2f - hs, iy + ic / 2f - hs + fy, ix + ic / 2f + hs, iy + ic / 2f + hs + fy)
+            c.drawBitmap(skillIcons[k], null, dst, pixel)
+        }
+        font(pxBold, 40f, if (final) SOUL else CREAM, Paint.Align.CENTER)
+        c.drawText(if (final) POWER_FINAL[k] else POWER_NAME[k], x + CARD_W / 2f, top + 312f, text)
+        font(pxReg, 25f, MUTED, Paint.Align.CENTER)
+        wrapped(c, if (final) POWER_FINAL_TEXT[k] else if (lv == 0) POWER_TEXT[k] else POWER_UP_TEXT[k], x + CARD_W / 2f, top + 352f, CARD_W - 84f, 30f)
+        font(pxMed, 24f, if (final) SOUL else GOLD, Paint.Align.CENTER, spacing = 0.1f)
+        c.drawText(if (final) "NİHAİ HÂL" else if (lv == 0) "YENİ" else "KADEME ${lv + 1}", x + CARD_W / 2f, top + 418f, text)
+        // Kademe noktaları: dolular eldeki kademe; bu seçimle gelecek olan yanıp söner; sonuncusu nihai hâldir
+        val dot = 22f; val gap = 12f
+        var dx = x + (CARD_W - (World.MAX_POWER * dot + (World.MAX_POWER - 1) * gap)) / 2f
+        for (m in 0 until World.MAX_POWER) {
+            val last = m == World.MAX_POWER - 1
+            flat.color = if (m < lv) GOLD else if (m == lv) (if (last) SOUL else GOLD_LIGHT) else INK
+            if (m == lv) flat.alpha = (120 + 135 * beat).toInt()
+            c.drawRect(dx, top + 434f, dx + dot, top + 434f + dot, flat)
+            flat.alpha = 255
+            if (m > lv) { flat.color = if (last) SOUL_DEEP else GOLD_DARK; c.drawRect(dx, top + 434f + dot - 4f, dx + dot, top + 434f + dot, flat) }
+            dx += dot + gap
+        }
+        // Seçilince kartın üstünden geçen altın ışık
+        if (glow > 0f) {
+            flat.color = GOLD_LIGHT; flat.alpha = (90 * glow).toInt()
+            c.drawRect(x + 18f, top + 18f, x + CARD_W - 18f, top + CARD_H - 18f, flat)
+            flat.alpha = 255
         }
     }
 
@@ -2014,32 +2260,40 @@ class GameView(ctx: Context) : View(ctx) {
         c.drawRect(0f, 0f, viewW * 0.5f, UI_H, menuShade)
         val l = padL + 72f
         // Başlık
-        font(pxBold, 196f, GOLD, Paint.Align.LEFT, spacing = 0.08f)
-        shadowText(c, "AKIN", l - 6f, 318f, 8f)
+        slideIn(c, 0, 0f, -50f) {
+            font(pxBold, 196f, GOLD, Paint.Align.LEFT, spacing = 0.08f)
+            shadowText(c, "AKIN", l - 6f, 318f, 8f)
+        }
+        // Başlığın altındaki çizgi soldan sağa açılır
+        val ln = 560f * ease((screenAge - 0.2f) / 0.45f)
         flat.color = GOLD
-        c.drawRect(l, 356f, l + 560f, 356f + P, flat)
+        c.drawRect(l, 356f, l + ln, 356f + P, flat)
         flat.color = GOLD_DARK
-        c.drawRect(l, 356f + P, l + 560f, 356f + P + 3f, flat)
+        c.drawRect(l, 356f + P, l + ln, 356f + P + 3f, flat)
 
         btnPlay.set(l, 420f, l + 560f, 540f)
         btnUpgrades.set(l, 574f, l + 560f, 684f)
         btnMenuSettings.set(l, 708f, l + 560f, 818f)
-        button(c, btnPlay, "OYNA", primary = true, size = 48f)
+        slideIn(c, 2, -110f, 0f) { button(c, btnPlay, "OYNA", primary = true, size = 48f) }
         // Yükseltmeler: sağında cüzdandaki sikke
-        pixel.alpha = 255
-        nine(c, uiBtn2, btnUpgrades.left, btnUpgrades.top, btnUpgrades.right, btnUpgrades.bottom, 12, UI_S)
-        font(pxBold, 40f, CREAM, Paint.Align.LEFT, spacing = 0.08f)
-        c.drawText("YÜKSELTMELER", btnUpgrades.left + 36f, btnUpgrades.centerY() + 14f, text)
-        font(pxBold, 32f, GOLD, Paint.Align.RIGHT)
-        c.drawText("$wallet", btnUpgrades.right - 30f, btnUpgrades.centerY() + 12f, text)
-        icon(c, coin, btnUpgrades.right - 30f - text.measureText("$wallet") - 10f - 40f, btnUpgrades.centerY() - 20f, 40f)
-        button(c, btnMenuSettings, "AYARLAR", size = 40f)
+        slideIn(c, 3, -110f, 0f) { pressable(c, btnUpgrades) {
+            pixel.alpha = 255
+            nine(c, uiBtn2, btnUpgrades.left, btnUpgrades.top, btnUpgrades.right, btnUpgrades.bottom, 12, UI_S)
+            font(pxBold, 40f, CREAM, Paint.Align.LEFT, spacing = 0.08f)
+            c.drawText("YÜKSELTMELER", btnUpgrades.left + 36f, btnUpgrades.centerY() + 14f, text)
+            font(pxBold, 32f, GOLD, Paint.Align.RIGHT)
+            c.drawText("$wallet", btnUpgrades.right - 30f, btnUpgrades.centerY() + 12f, text)
+            icon(c, coin, btnUpgrades.right - 30f - text.measureText("$wallet") - 10f - 40f, btnUpgrades.centerY() - 20f, 40f)
+        } }
+        slideIn(c, 4, -110f, 0f) { button(c, btnMenuSettings, "AYARLAR", size = 40f) }
 
         // Rekor
-        font(pxMed, 24f, MUTED, Paint.Align.LEFT, spacing = 0.14f)
-        shadowText(c, "EN İYİ SÜRE", l, 916f, 2f)
-        font(pxBold, 40f, CREAM, Paint.Align.LEFT)
-        shadowText(c, recordText, l, 968f, 3f)
+        slideIn(c, 6, 0f, 30f) {
+            font(pxMed, 24f, MUTED, Paint.Align.LEFT, spacing = 0.14f)
+            shadowText(c, "EN İYİ SÜRE", l, 916f, 2f)
+            font(pxBold, 40f, CREAM, Paint.Align.LEFT)
+            shadowText(c, recordText, l, 968f, 3f)
+        }
         // Sürüm
         font(pxReg, 24f, MUTED, Paint.Align.RIGHT)
         shadowText(c, "Sürüm ${BuildConfig.VERSION_NAME}", viewW - padR, UI_H - 40f, 2f)
@@ -2059,8 +2313,6 @@ class GameView(ctx: Context) : View(ctx) {
      * fiyat düğmesi görünür. Sikke yetmiyorsa düğme soluk durur, son kademede "TAM" yazar. Üstte cüzdan.
      */
     private fun drawUpgrades(c: Canvas) {
-        flat.color = DIM
-        c.drawRect(0f, 0f, viewW, UI_H, flat)
         val sheetW = 860f; val infoW = 560f; val gapW = 40f
         val l = (viewW - sheetW - gapW - infoW) / 2f
         val top = 210f; val bottom = 960f
@@ -2105,11 +2357,17 @@ class GameView(ctx: Context) : View(ctx) {
             if (left) c.drawRect(s.right, s.centerY() - 3f, cx - 190f, s.centerY() + 3f, flat)
             else c.drawRect(cx + 190f, s.centerY() - 3f, s.left, s.centerY() + 3f, flat)
             // Seçili yuvanın çevresinde altın çerçeve
-            if (sel) box(c, s.left - 8f, s.top - 8f, s.right + 8f, s.bottom + 8f, GOLD_LIGHT)
+            c.save()
+            val ps = 1f - 0.05f * pressOf(s) + (if (sel) 0.1f * buyT else 0f)
+            c.scale(ps, ps, s.centerX(), s.centerY())
+            // Seçili yuvanın çevresindeki altın çerçeve nabız gibi atar; satın alınınca genişleyip söner
+            if (sel) { val g = 8f + Math.round(kotlin.math.sin(uiTime * 4f) * 1.2f) * 3f + 18f * buyT; box(c, s.left - g, s.top - g, s.right + g, s.bottom + g, GOLD_LIGHT) }
             pixel.alpha = 255
             nine(c, uiSlot, s.left, s.top, s.right, s.bottom, 14, 2.4f)
+            pixel.colorFilter = null
             dst.set(s.left + 30f, s.top + 30f, s.right - 30f, s.bottom - 30f)
             c.drawBitmap(upIcons[k], null, dst, pixel)
+            c.restore()
             // Kademe rozeti: yuvanın sağ alt köşesinde
             stretch(c, uiDot, s.right - 64f, s.bottom - 48f, s.right + 14f, s.bottom + 14f)
             font(pxBold, 30f, if (lv >= World.UP_MAX) GOLD_LIGHT else CREAM, Paint.Align.CENTER)
@@ -2129,7 +2387,10 @@ class GameView(ctx: Context) : View(ctx) {
         val can = !maxed && wallet >= cost
         val icx = il + infoW / 2f
         nine(c, uiSlot, icx - 100f, top + 54f, icx + 100f, top + 250f, 14, 2.6f)
-        dst.set(icx - 68f, top + 84f, icx + 68f, top + 220f)
+        // Satın alınınca simge büyüyüp geri oturur
+        val ig = 68f * (1f + 0.3f * buyT)
+        pixel.colorFilter = null
+        dst.set(icx - ig, top + 152f - ig, icx + ig, top + 152f + ig)
         c.drawBitmap(upIcons[k], null, dst, pixel)
         font(pxBold, 52f, CREAM, Paint.Align.CENTER, spacing = 0.06f)
         c.drawText(UP_NAME[k], icx, top + 316f, text)
@@ -2152,14 +2413,20 @@ class GameView(ctx: Context) : View(ctx) {
         val dot = 30f; val gap = 12f
         var dx = icx - (World.UP_MAX * dot + (World.UP_MAX - 1) * gap) / 2f
         for (m in 0 until World.UP_MAX) {
-            flat.color = if (m < lv) GOLD else INK
-            c.drawRect(dx, top + 540f, dx + dot, top + 540f + dot, flat)
+            // Yeni dolan nokta büyüyerek gelir
+            val nd = if (m == lv - 1) 9f * buyT else 0f
+            flat.color = if (m < lv) (if (nd > 0.5f) GOLD_LIGHT else GOLD) else INK
+            c.drawRect(dx - nd, top + 540f - nd, dx + dot + nd, top + 540f + dot + nd, flat)
             if (m >= lv) { flat.color = GOLD_DARK; c.drawRect(dx, top + 540f + dot - 5f, dx + dot, top + 540f + dot, flat) }
             dx += dot + gap
         }
         // Fiyat düğmesi
         val b = upBuy[0]
         b.set(il + 48f, bottom - 150f, il + infoW - 48f, bottom - 44f)
+        // Sikke yetmeyince düğme iki yana sallanır
+        c.save()
+        c.translate(kotlin.math.sin(denyT * 22f) * 16f * denyT, 0f)
+        pressable(c, b) {
         if (maxed) {
             pixel.alpha = 255
             nine(c, uiBtn2, b.left, b.top, b.right, b.bottom, 12, UI_S)
@@ -2184,6 +2451,8 @@ class GameView(ctx: Context) : View(ctx) {
             font(pxBold, 40f, if (can) GOLD_LIGHT else MUTED, Paint.Align.LEFT)
             c.drawText("$cost", sx + 54f, b.centerY() + 14f, text)
         }
+        }
+        c.restore()
     }
 
     /** [icon] gibi, ama çizim boyasının saydamlığına dokunmaz (soluk çizilebilsin). */
@@ -2207,7 +2476,7 @@ class GameView(ctx: Context) : View(ctx) {
 
     private fun drawOver(c: Canvas) {
         refreshStats()
-        val p = panel(c, 1240f, 630f, DIM_OVER)
+        val p = panel(c, 1240f, 630f)
         val l = p.left + 64f; val r = p.right - 64f; val t = p.top
         title(c, "OYUN BİTTİ", p.centerX(), t + 64f + 66f, 76f)
 
@@ -2222,11 +2491,15 @@ class GameView(ctx: Context) : View(ctx) {
         c.drawText("ÖLDÜRME", c2, y + 64f, text)
         c.drawText("SİKKE", c3, y + 64f, text)
         font(pxBold, 76f, CREAM, Paint.Align.CENTER)
-        c.drawText(timeText, c1, y + 142f, text)
-        c.drawText(killsText, c2 + 32f, y + 142f, text)
-        icon(c, skull, c2 + 32f - text.measureText(killsText) / 2f - 14f - 48f, y + 142f - 58f, 58f)
-        c.drawText(coinsText, c3 + 36f, y + 142f, text)
-        icon(c, coin, c3 + 36f - text.measureText(coinsText) / 2f - 14f - 58f, y + 142f - 58f, 58f)
+        val cf = ease((screenAge - 0.45f) / 0.9f)
+        val tt = if (cf < 1f) clock((world.time.toInt() * cf).toInt()) else timeText
+        val kt = if (cf < 1f) (world.kills * cf).toInt().toString() else killsText
+        val ct = if (cf < 1f) (world.coins * cf).toInt().toString() else coinsText
+        c.drawText(tt, c1, y + 142f, text)
+        c.drawText(kt, c2 + 32f, y + 142f, text)
+        icon(c, skull, c2 + 32f - text.measureText(kt) / 2f - 14f - 48f, y + 142f - 58f, 58f)
+        c.drawText(ct, c3 + 36f, y + 142f, text)
+        icon(c, coin, c3 + 36f - text.measureText(ct) / 2f - 14f - 58f, y + 142f - 58f, 58f)
 
         btnAgain.set(p.centerX() - 20f - 480f, t + 446f, p.centerX() - 20f, t + 566f)
         btnToMenu.set(p.centerX() + 20f, t + 446f, p.centerX() + 20f + 480f, t + 566f)
@@ -2248,7 +2521,7 @@ class GameView(ctx: Context) : View(ctx) {
         rowFps.set(l, y1, r, y1 + 124f)
         font(pxMed, 36f, CREAM, Paint.Align.LEFT)
         c.drawText("FPS göstergesi", l, y1 + 75f, text)
-        toggle(c, r - 136f, y1 + 26f, showFps)
+        toggle(c, r - 136f, y1 + 26f, knobFps)
         fill.color = LINE
         c.drawRect(l, y1 + 122f, r, y1 + 124f, fill)
 
@@ -2257,7 +2530,7 @@ class GameView(ctx: Context) : View(ctx) {
         rowMusic.set(l, ym, r, ym + 124f)
         font(pxMed, 36f, CREAM, Paint.Align.LEFT)
         c.drawText("Müzik", l, ym + 75f, text)
-        toggle(c, r - 136f, ym + 26f, musicOn)
+        toggle(c, r - 136f, ym + 26f, knobMusic)
         fill.color = LINE
         c.drawRect(l, ym + 122f, r, ym + 124f, fill)
 
@@ -2272,7 +2545,8 @@ class GameView(ctx: Context) : View(ctx) {
         if (musicVol > 0) { flat.color = if (musicOn) GOLD else GOLD_DARK; c.drawRect(volBar.left, volBar.top + 3f, kx, volBar.bottom - 3f, flat) }
         // Topuz
         pixel.alpha = if (musicOn) 255 else 170
-        stretch(c, uiKnob, kx - 26f, yv + 26f, kx + 26f, yv + 98f)
+        val kg = if (volPointer != -1) 1.18f else 1f
+        stretch(c, uiKnob, kx - 26f * kg, yv + 62f - 36f * kg, kx + 26f * kg, yv + 62f + 36f * kg)
         pixel.alpha = 255
         font(pxMed, 30f, if (musicOn) CREAM else MUTED, Paint.Align.RIGHT)
         c.drawText("$musicVol", volBar.left - 36f, yv + 73f, text)
@@ -2303,12 +2577,13 @@ class GameView(ctx: Context) : View(ctx) {
         button(c, btnUpdate, label, primary = st is UpdateState.Available, size = 30f)
     }
 
-    private fun toggle(c: Canvas, x: Float, y: Float, on: Boolean) {
+    /** Anahtar: [t] 0 kapalı .. 1 açık; topuz arada yumuşakça kayar, yuvası açıldıkça altınla dolar. */
+    private fun toggle(c: Canvas, x: Float, y: Float, t: Float) {
+        val on = t > 0.5f
         pixel.alpha = 255
         stretch(c, uiToggle, x - 10f, y - 4f, x + 146f, y + 76f)
-        // Açıkken yuvası altınla dolar, topuz sağa geçer
-        if (on) { flat.color = GOLD_DARK; flat.alpha = 200; c.drawRect(x + 22f, y + 22f, x + 114f, y + 50f, flat); flat.alpha = 255 }
-        val kx = x + (if (on) 78f else 14f)
+        val kx = x + 14f + Math.round(64f * t / 3f) * 3f
+        if (t > 0.02f) { flat.color = GOLD_DARK; flat.alpha = 200; c.drawRect(x + 22f, y + 22f, kx + 25f, y + 50f, flat); flat.alpha = 255 }
         stretch(c, uiDot, kx, y + 10f, kx + 50f, y + 62f)
         flat.color = if (on) GOLD_LIGHT else MUTED
         c.drawRect(kx + 17f, y + 28f, kx + 33f, y + 44f, flat)
@@ -2325,7 +2600,10 @@ class GameView(ctx: Context) : View(ctx) {
     /** Oyun üstündeki yazılar: tasarımdaki gibi altında koyu gölge. */
     private fun shadowText(c: Canvas, s: String, x: Float, y: Float, off: Float) {
         val col = text.color
+        val a = col ushr 24
         text.color = TEXT_SHADOW
+        // Solarak beliren yazının gölgesi de onunla solar
+        if (a < 255) text.alpha = text.alpha * a / 255
         c.drawText(s, x, y + off, text)
         text.color = col
         c.drawText(s, x, y, text)
@@ -2425,6 +2703,16 @@ class GameView(ctx: Context) : View(ctx) {
         const val CARD_W = 440f
         const val CARD_H = 540f
         const val CARD_GAP = 48f
+        // Kartların gelişi: ilk kartın gecikmesi, kartlar arası gecikme, bir kartın oturma süresi; seçim animasyonu
+        const val CARD_DELAY = 0.16f
+        const val CARD_STAGGER = 0.11f
+        const val CARD_IN = 0.42f
+        /** Kartlar bu yaştan sonra dokunmaya açılır (yanlışlıkla seçilmesin). */
+        const val CARDS_READY = 0.6f
+        const val PICK_TIME = 0.42f
+        // Ana düğmenin parıltısı: kaç saniyede bir, ne kadar sürede geçer
+        const val SHINE_EVERY = 3.6f
+        const val SHINE_TIME = 0.7f
         /** Saldırı yeteneklerinin adı, nihai hâlinin adı ve kartta yazanlar; World'deki yetenek sırasıyla. */
         val POWER_NAME = arrayOf("Seken Yıldırım", "Aura", "Veba")
         val POWER_FINAL = arrayOf("Gök Gazabı", "Kan Halesi", "Kara Veba")
