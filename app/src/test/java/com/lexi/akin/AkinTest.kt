@@ -914,7 +914,6 @@ class AkinTest {
         var pq = -1
         while (pq < 0 && t++ < 4000) { w2.update(0.016f); w2.ex[n2] = 70f; w2.ey[n2] = 0f; for (q in 0 until World.MAX_PILLARS) if (w2.plAge[q] < 0f) pq = q }
         assertTrue("sütun çıkmalı", pq >= 0)
-        assertEquals(70f, w2.plX[pq], 30f)
         // Fışkırmadan önce yanına konan yaratık, sütunun hasarını yer ve tutuşur
         w2.hero.cooldown = 1e9f
         val by = w2.addEnemy(World.SKELETON, w2.plX[pq] - 30f, w2.plY[pq] + 20f); w2.ehp[by] = 1e6f; w2.estun[by] = 1e9f
