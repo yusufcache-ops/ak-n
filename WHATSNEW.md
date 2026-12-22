@@ -1,5 +1,3 @@
-Ses efektleri geldi.
+Müzikler artık kesintisiz dönüyor.
 
-- Dövüş, yetenek, ganimet ve arayüz sesleri (28 ses)
-- Ortam: menüde kamp ateşi, oyunda rüzgâr
-- Ayarlarda yeni kaydırıcı: efekt düzeyi
+- Menü ve oyun müziği sonunda susmadan başa döner
