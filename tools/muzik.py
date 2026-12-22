@@ -3,6 +3,9 @@ Akın'ın müziklerini üretir (hazır kayıt yok; sesler burada sentezlenir): �
 
   python3 tools/muzik.py            -> app/src/main/res/raw/muzik_menu.ogg, muzik_oyun.ogg (kesintisiz dönen döngüler)
 
+NOT: Oyundaki müzikler artık PixelLab'de üretilen parçalardır (tasarim/pixellab/muzik/). Bu betik onların yerine
+geçen ilk sürümü üretir; çalıştırılırsa res/raw içindeki dosyaların üstüne yazar. Yedek olarak duruyor.
+
 İki parça aynı ezgiyi paylaşır (Re minör): menüde yavaş ve yalnız, oyunda hızlı ve gergin. Döngü kesintisizdir: parçanın
 sonundaki yankı kuyruğu başına eklenir, böylece baştan başlarken ses kopmaz.
 """

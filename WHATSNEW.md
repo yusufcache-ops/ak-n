@@ -1,5 +1,3 @@
-Oyun gittikçe zorlaşıyor.
+Yeni müzikler.
 
-- Canavarlar zamanla sıklaşır, dayanıklılaşır ve daha sert vurur
-- Her dakika tek yönden kalabalık bir akın gelir; her akın bir öncekinden kalabalıktır
-- Her yeni boss bir öncekinden dayanıklıdır
+- Menü ve oyun müziği yenilendi: gerçek çalgı sesleriyle karanlık ortaçağ parçaları
