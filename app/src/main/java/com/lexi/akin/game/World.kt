@@ -196,6 +196,8 @@ class World(seed: Long = System.nanoTime()) {
         private set
     /** Düşman başına: yıldırım çarpmasının görseli için kalan süre. */
     val eshock = FloatArray(MAX_ENEMIES)
+    /** Yaratığa en son değen mızrak geçişinin numarası (aynı geçiş aynı yaratığa bir kez vurur). */
+    val espear = IntArray(MAX_ENEMIES)
     /** Yaratığın doğduğu andaki canı (can çubukları için). */
     val emax = FloatArray(MAX_ENEMIES)
     /** Ölürken baktığı yön (sekiz yön; ölüm animasyonu o yöne düşer). */
@@ -332,6 +334,136 @@ class World(seed: Long = System.nanoTime()) {
             val t = nearestClean(x, y, poisonRange(), i)
             if (t < 0) break
             infect(t, x, y - BODY_HEIGHT)
+        }
+    }
+
+    // ---------------------------------------------------------------- Kan Mızrağı
+    // Aralıklarla, yaratıkların en kalabalık olduğu yöne tek bir kan mızrağı fırlar; yolundaki herkesi delip geçer.
+    // Menzilin sonunda dönüp kahramana geri gelir, dönüşte de deler. Kademeyle hasar, menzil ve sıklık artar.
+    // Nihai hâl (Kan Avcısı): mızrak düz gitmez, yaratıkları tek tek kovalar; birini delip geçince en yakındaki
+    // vurulmamış yaratığa döner, avını bitirince kahramana geri gelir.
+    val spX = FloatArray(MAX_SPEARS)
+    val spY = FloatArray(MAX_SPEARS)
+    val spDX = FloatArray(MAX_SPEARS)
+    val spDY = FloatArray(MAX_SPEARS)
+    /** Gidilen yol; mızrak ölüyken [spLife] sıfırdır (sönerken 1'den 0'a iner). */
+    val spDist = FloatArray(MAX_SPEARS)
+    val spLife = FloatArray(MAX_SPEARS)
+    val spAge = FloatArray(MAX_SPEARS)
+    /** Mızrağın deldiği yaratık sayısı. */
+    val spHits = IntArray(MAX_SPEARS)
+    /** Mızrak dönüş yolunda mı. */
+    val spBack = BooleanArray(MAX_SPEARS)
+    private val spPass = IntArray(MAX_SPEARS)
+    private var spearTick = 0f
+    private var spearPass = 0
+    private val sector = FloatArray(SPEAR_SECTORS)
+    private val sectorX = FloatArray(SPEAR_SECTORS)
+    private val sectorY = FloatArray(SPEAR_SECTORS)
+
+    fun spearEvery(): Float = SPEAR_EVERY - SPEAR_EVERY_STEP * power[SPEAR]
+    fun spearDamage(): Float = SPEAR_DAMAGE + SPEAR_DAMAGE_STEP * power[SPEAR]
+    fun spearRange(): Float = SPEAR_RANGE + SPEAR_RANGE_STEP * power[SPEAR]
+
+    /** Menzildeki yaratıkların en kalabalık olduğu yöne mızrağı fırlatır (yakındakiler daha ağır sayılır); yaratık yoksa false. */
+    private fun throwSpear(): Boolean {
+        val h = hero
+        val range = spearRange()
+        sector.fill(0f); sectorX.fill(0f); sectorY.fill(0f)
+        var any = false
+        for (i in 0 until enemyCount) {
+            if (edying[i] > 0f) continue
+            val dx = ex[i] - h.x; val dy = ey[i] - h.y
+            val d = hypot(dx, dy)
+            if (d > range + TYPES[etype[i]].radius) continue
+            any = true
+            val a = (atan2(dy, dx) + 2f * PI.toFloat()) % (2f * PI.toFloat())
+            val k = (a / (2f * PI.toFloat()) * SPEAR_SECTORS).toInt().coerceIn(0, SPEAR_SECTORS - 1)
+            val wgt = 1f + (1f - d / (range + 60f))
+            // Komşu dilimlere de pay verilir: kalabalığın ortası seçilsin
+            sector[k] += wgt
+            sector[(k + 1) % SPEAR_SECTORS] += wgt * 0.5f
+            sector[(k + SPEAR_SECTORS - 1) % SPEAR_SECTORS] += wgt * 0.5f
+            if (d > 0.001f) { sectorX[k] += dx / d * wgt; sectorY[k] += dy / d * wgt }
+        }
+        if (!any) return false
+        var best = 0
+        for (k in 1 until SPEAR_SECTORS) if (sector[k] > sector[best]) best = k
+        // Nişan: seçilen dilimin ve iki komşusunun içindeki yaratıkların ağırlıklı ortalama yönü (dilimin ortası değil)
+        val p = (best + SPEAR_SECTORS - 1) % SPEAR_SECTORS; val q = (best + 1) % SPEAR_SECTORS
+        val ax = sectorX[best] + (sectorX[p] + sectorX[q]) * 0.5f; val ay = sectorY[best] + (sectorY[p] + sectorY[q]) * 0.5f
+        val mid = if (ax == 0f && ay == 0f) (best + 0.5f) / SPEAR_SECTORS * 2f * PI.toFloat() else atan2(ay, ax)
+        var s = -1
+        for (j in 0 until MAX_SPEARS) if (spLife[j] <= 0f) { s = j; break }
+        if (s < 0) return false
+        spDX[s] = cos(mid); spDY[s] = sin(mid)
+        spX[s] = h.x + spDX[s] * 20f; spY[s] = h.y - BODY_HEIGHT * 0.6f + spDY[s] * 20f
+        spDist[s] = 0f; spLife[s] = 1f; spAge[s] = 0f; spHits[s] = 0; spBack[s] = false
+        spPass[s] = ++spearPass
+        snd[SND_SPEAR]++
+        return true
+    }
+
+    private fun moveSpears(dt: Float) {
+        val h = hero
+        val dmg = spearDamage()
+        val hunter = power[SPEAR] == MAX_POWER
+        val range = if (hunter) SPEAR_HUNT_RANGE else spearRange()
+        for (s in 0 until MAX_SPEARS) {
+            if (spLife[s] <= 0f) continue
+            spAge[s] += dt
+            // Çok uzun süren mızrak (kahraman ölmüş ya da ondan kaçıyor olabilir) olduğu yerde söner
+            if (spAge[s] >= SPEAR_MAX_AGE) { spLife[s] -= dt / SPEAR_FADE; continue }
+            // Menzili (avcıysa av payını) doldurunca döner: dönüş yeni bir geçiştir, yolundakilere bir daha vurur
+            if (!spBack[s] && (spDist[s] >= range || (hunter && spHits[s] >= SPEAR_HUNT_HITS))) {
+                spBack[s] = true
+                spPass[s] = ++spearPass
+            }
+            val pass = spPass[s]
+            // Hedef: dönüşte kahraman; avcı gidişte henüz delmediği en yakın yaratık; yoksa düz gider
+            var tx = 0f; var ty = 0f; var aim = false
+            if (spBack[s]) {
+                tx = h.x; ty = h.y - BODY_HEIGHT * 0.6f; aim = true
+                val dx = tx - spX[s]; val dy = ty - spY[s]
+                if (dx * dx + dy * dy < SPEAR_HOME * SPEAR_HOME) { spLife[s] = 0f; continue }
+            } else if (hunter) {
+                var t = -1; var best = SPEAR_SEEK * SPEAR_SEEK
+                for (i in 0 until enemyCount) {
+                    if (edying[i] > 0f || espear[i] == pass) continue
+                    val dx = ex[i] - spX[s]; val dy = ey[i] - BODY_HEIGHT * 0.6f - spY[s]
+                    val d2 = dx * dx + dy * dy
+                    if (d2 < best) { best = d2; t = i }
+                }
+                if (t >= 0) { tx = ex[t]; ty = ey[t] - BODY_HEIGHT * 0.6f; aim = true }
+                // Kovalayacak kimse kalmadıysa döner
+                else { spBack[s] = true; spPass[s] = ++spearPass; continue }
+            }
+            if (aim) {
+                // Keskin değil, kavis çizerek döner: yönü hedefe doğru saniyede en çok SPEAR_TURN radyan çevirir
+                val cur = atan2(spDY[s], spDX[s])
+                var diff = atan2(ty - spY[s], tx - spX[s]) - cur
+                while (diff > PI.toFloat()) diff -= 2f * PI.toFloat()
+                while (diff < -PI.toFloat()) diff += 2f * PI.toFloat()
+                // Hedef yakınsa daha keskin döner: dönüş çemberi hedefe olan uzaklıktan dar kalır, çevresinde dolanmaz
+                val d = hypot(tx - spX[s], ty - spY[s])
+                val rate = maxOf(if (spBack[s]) SPEAR_TURN_BACK else SPEAR_TURN, 1.4f * SPEAR_SPEED / maxOf(d, 1f)) * dt
+                val a2 = cur + diff.coerceIn(-rate, rate)
+                spDX[s] = cos(a2); spDY[s] = sin(a2)
+            }
+            val step = SPEAR_SPEED * dt
+            spX[s] += spDX[s] * step; spY[s] += spDY[s] * step
+            spDist[s] += step
+            // Yolundaki herkesi deler: aynı geçiş bir yaratığa bir kez vurur
+            for (i in 0 until enemyCount) {
+                if (edying[i] > 0f || espear[i] == pass) continue
+                val dx = ex[i] - spX[s]; val dy = ey[i] - BODY_HEIGHT * 0.6f - spY[s]
+                val reach = TYPES[etype[i]].radius + SPEAR_W
+                if (dx * dx + dy * dy > reach * reach) continue
+                espear[i] = pass
+                if (!spBack[s]) spHits[s]++
+                spark(ex[i], ey[i] - 30f)
+                hit(i, dmg, spX[s] - spDX[s] * 40f, spY[s] - spDY[s] * 40f, KNOCKBACK * 0.5f)
+            }
         }
     }
 
@@ -559,6 +691,7 @@ class World(seed: Long = System.nanoTime()) {
         emove[i] = false
         evx[i] = 0f; evy[i] = 0f
         estun[i] = 0f; eshock[i] = 0f; epoison[i] = 0f; ehurt[i] = 0f; edir[i] = 2
+        espear[i] = 0
         enemyCount++
         return i
     }
@@ -571,6 +704,7 @@ class World(seed: Long = System.nanoTime()) {
         etimer[i] = etimer[last]; eattack[i] = eattack[last]; emove[i] = emove[last]
         evx[i] = evx[last]; evy[i] = evy[last]
         estun[i] = estun[last]; eshock[i] = eshock[last]; epoison[i] = epoison[last]; ehurt[i] = ehurt[last]; edir[i] = edir[last]
+        espear[i] = espear[last]
         enemyCount = last
     }
 
@@ -996,6 +1130,11 @@ class World(seed: Long = System.nanoTime()) {
                 }
             }
         }
+        if (power[SPEAR] > 0) {
+            spearTick -= dt
+            if (spearTick <= 0f) { spearTick = 0f; if (throwSpear()) spearTick = spearEvery() }
+        }
+        moveSpears(dt)
         if (power[POISON] > 0) {
             // Kendiliğinden: aralıklarla kahramana en yakın temiz yaratık zehirlenir
             poisonTick -= dt
@@ -1124,7 +1263,8 @@ class World(seed: Long = System.nanoTime()) {
         const val BOLT = 0   // Seken Yıldırım
         const val AURA = 1   // Aura: hasar verir, can çeker
         const val POISON = 2
-        const val POWER_COUNT = 3
+        const val SPEAR = 3
+        const val POWER_COUNT = 4
         /** Son kademe: yeteneğin nihai hâli. */
         const val MAX_POWER = 6
         /** Yeteneklerin çıktığı yükseklik (kahramanın gövdesi; konum ayakların yeridir). */
@@ -1222,7 +1362,34 @@ class World(seed: Long = System.nanoTime()) {
         const val SND_COIN = 21
         const val SND_POTION = 22
         const val SND_LEVEL = 23
-        const val SND_COUNT = 24
+        const val SND_SPEAR = 24
+        const val SND_COUNT = 25
+
+        // Kan Mızrağı
+        const val MAX_SPEARS = 4
+        const val SPEAR_EVERY = 2.4f
+        const val SPEAR_EVERY_STEP = 0.18f
+        const val SPEAR_DAMAGE = 9f
+        const val SPEAR_DAMAGE_STEP = 3f
+        const val SPEAR_RANGE = 430f
+        const val SPEAR_RANGE_STEP = 45f
+        const val SPEAR_SPEED = 820f
+        /** Mızrağın gövdesinin yarı kalınlığı (isabet için). */
+        const val SPEAR_W = 16f
+        /** Yön seçilirken çember bu kadar dilime bölünür. */
+        const val SPEAR_SECTORS = 16
+        /** Sönme süresi. */
+        const val SPEAR_FADE = 0.18f
+        // Nihai hâl (Kan Avcısı): av arama yarıçapı, dönüş çevikliği, en çok kaç yaratık deler, en çok ne kadar yol gider
+        const val SPEAR_SEEK = 420f
+        const val SPEAR_TURN = 11f
+        /** Geri dönerken çeviklik (daha keskin: kalabalığın içinden geri geçsin). */
+        const val SPEAR_TURN_BACK = 22f
+        const val SPEAR_HUNT_HITS = 8
+        const val SPEAR_HUNT_RANGE = 1800f
+        /** Dönen mızrağın kahramana varınca bittiği uzaklık; bir mızrağın en uzun ömrü (sn). */
+        const val SPEAR_HOME = 44f
+        const val SPEAR_MAX_AGE = 5f
 
         const val SOUL = 0
         const val COIN = 1

@@ -197,6 +197,7 @@ class GameView(ctx: Context) : View(ctx) {
     private lateinit var hud: Bitmap
     /** Saldırı yeteneklerinin simgeleri, World'deki yetenek sırasıyla. */
     private lateinit var skillIcons: Array<Bitmap>
+    private lateinit var spear: Bitmap
     /** Aura: dikenli halka ve kızıl sis (PixelLab, kuşbakışı); oyunda yavaşça, ters yönlere döndürülür. */
     /** Auranın çizildiği sanat pikseli çözünürlüğündeki tuval. */
     private val auraBmp: Bitmap = Bitmap.createBitmap(AURA_ART, AURA_ART, Bitmap.Config.ARGB_8888)
@@ -268,10 +269,11 @@ class GameView(ctx: Context) : View(ctx) {
         coin = raw(R.drawable.px_coin)
         coinSmall = raw(R.drawable.px_coin_small)
         hud = raw(R.drawable.px_hud)
-        skillIcons = arrayOf(raw(R.drawable.skill_0), raw(R.drawable.skill_1), raw(R.drawable.skill_2))
+        skillIcons = arrayOf(raw(R.drawable.skill_0), raw(R.drawable.skill_1), raw(R.drawable.skill_2), raw(R.drawable.skill_3))
         potion = raw(R.drawable.px_potion)
         crow = raw(R.drawable.px_crow)
         deer = raw(R.drawable.px_deer)
+        spear = raw(R.drawable.px_spear)
         shotArrow = raw(R.drawable.prop_shot_arrow)
         shotBolt = raw(R.drawable.prop_shot_bolt)
     }
@@ -1539,6 +1541,46 @@ class GameView(ctx: Context) : View(ctx) {
     }
 
     /** Saldırı yeteneklerinin efektleri. */
+    /**
+     * Kan mızrağı: uçtuğu yöne dönük mızrak görseli (ucu sağa bakar). Arkasında hızdan kalan iki soluk izi ve savrulan
+     * kan damlaları vardır. Menzil sonunda solar; nihai hâlde yaratıkları kovalarken kavis çizer.
+     */
+    private fun drawSpears(c: Canvas) {
+        val w = world
+        val kf = k.toFloat()
+        val bw = spear.width * kf; val bh = spear.height * kf
+        for (s in 0 until World.MAX_SPEARS) {
+            val life = w.spLife[s]
+            if (life <= 0f) continue
+            val x = Math.round((w.spX[s] - left) * ws).toFloat(); val y = Math.round((w.spY[s] - top) * ws).toFloat()
+            val age = w.spAge[s]
+            val a = (255 * life.coerceIn(0f, 1f)).toInt()
+            c.save(); c.scale(1f / ws, 1f / ws)
+            c.rotate(Math.toDegrees(atan2(w.spDY[s], w.spDX[s]).toDouble()).toFloat(), x, y)
+            // Arkada kalan kan damlaları: uzaklaştıkça küçülür ve solar, hafifçe iki yana savrulur
+            for (j in 0 until 12) {
+                val r1 = Terrain.rand(s * 13 + j, (age * 22f).toInt() + j, 301)
+                val bx = x - bw - (4f + j * 6f + r1 * 5f) * kf
+                val by = y + (Terrain.rand(j, s, 307) - 0.5f) * (3f + j * 1.1f) * kf
+                val z = if (j < 4) 2f * kf else kf
+                flat.color = if (j % 3 == 0) SPEAR_LIGHT else SPEAR_DARK
+                flat.alpha = (a * (1f - j / 12f) * 0.85f).toInt()
+                c.drawRect(bx, by - z / 2f, bx + z, by + z / 2f, flat)
+            }
+            // Hızdan kalan iki soluk iz, sonra mızrağın kendisi (ucu mızrağın bulunduğu noktadadır)
+            pixel.colorFilter = null
+            for (g in 2 downTo 0) {
+                pixel.alpha = if (g == 0) a else a * (if (g == 1) 70 else 34) / 255
+                val off = g * 9f * kf
+                dst.set(x - bw - off, y - bh / 2f, x - off, y + bh / 2f)
+                c.drawBitmap(spear, null, dst, pixel)
+            }
+            pixel.alpha = 255
+            flat.alpha = 255
+            c.restore()
+        }
+    }
+
     private fun drawPowers(c: Canvas) {
         val w = world
         val h = w.hero
@@ -1547,6 +1589,7 @@ class GameView(ctx: Context) : View(ctx) {
         pixel.alpha = 255
         drawMotes(c)
         drawPlague(c)
+        drawSpears(c)
         // Seken yıldırım: gökten ilk düşmana, oradan düşmandan düşmana kırık çizgiler; her çarptığı yerde kıvılcım patlar
         for (z in 0 until World.MAX_ZAPS) {
             val age = w.zapAge[z]
@@ -3012,11 +3055,14 @@ class GameView(ctx: Context) : View(ctx) {
         const val SHINE_EVERY = 3.6f
         const val SHINE_TIME = 0.7f
         /** Saldırı yeteneklerinin adı, nihai hâlinin adı ve kartta yazanlar; World'deki yetenek sırasıyla. */
-        val POWER_NAME = arrayOf("Seken Yıldırım", "Aura", "Veba")
-        val POWER_FINAL = arrayOf("Gök Gazabı", "Kan Halesi", "Kara Veba")
-        val POWER_TEXT = arrayOf("Gökten iner, düşmanlar arasında seker", "Çevrendekilere hasar verir, can çeker", "Zehirler; ölen, çevresine bulaştırır")
-        val POWER_UP_TEXT = arrayOf("Daha çok sekme, daha uzağa, daha sert", "Daha geniş, daha sert, daha çok can", "Daha sert, daha uzun, daha çok bulaşır")
-        val POWER_FINAL_TEXT = arrayOf("Son halkada patlar", "İçindekiler yavaşlar", "Zehirliler ölmeden de bulaştırır")
+        val POWER_NAME = arrayOf("Seken Yıldırım", "Aura", "Veba", "Kan Mızrağı")
+        val POWER_FINAL = arrayOf("Gök Gazabı", "Kan Halesi", "Kara Veba", "Kan Avcısı")
+        val POWER_TEXT = arrayOf("Gökten iner, düşmanlar arasında seker", "Çevrendekilere hasar verir, can çeker", "Zehirler; ölen, çevresine bulaştırır", "Kalabalığı delip geçer, sana geri döner")
+        val POWER_UP_TEXT = arrayOf("Daha çok sekme, daha uzağa, daha sert", "Daha geniş, daha sert, daha çok can", "Daha sert, daha uzun, daha çok bulaşır", "Daha sert, daha uzağa, daha sık")
+        val POWER_FINAL_TEXT = arrayOf("Son halkada patlar", "İçindekiler yavaşlar", "Zehirliler ölmeden de bulaştırır", "Düşmanları kovalar, tek tek deler")
+        const val SPEAR_LIGHT = 0xFFFF4A4A.toInt()
+        const val SPEAR_DARK = 0xFFC01428.toInt()
+
         /** Auranın dikeydeki basıklığı (kuşbakışı zemine yatık görünsün). */
         const val AURA_SQUASH = 0.78f
         /** Aura tuvalinin kenarı (sanat pikseli): en büyük yarıçap (76) sığar. */

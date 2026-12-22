@@ -822,4 +822,45 @@ class AkinTest {
         assertEquals(1, w.kills)
         assertEquals(hp + 3f, w.hero.hp, 0.001f)
     }
+
+    @Test fun kanMizragiKalabalikYoneFirlarDelipGecerGeriDonerNihaideKovalar() {
+        val w = World()
+        w.viewW = 1000f; w.viewH = 500f
+        w.hero.invuln = 1e9f; w.hero.cooldown = 1e9f
+        w.power[World.SPEAR] = 2
+        // Sağda arka arkaya üç dayanıklı yaratık (kalabalık yön), solda tek yaratık
+        val a = w.addEnemy(World.SKELETON, 150f, 0f); val b = w.addEnemy(World.SKELETON, 230f, 6f); val c = w.addEnemy(World.SKELETON, 310f, -6f)
+        val d = w.addEnemy(World.SKELETON, -200f, 0f)
+        for (i in intArrayOf(a, b, c, d)) { w.ehp[i] = 1e6f; w.estun[i] = 1e9f }
+        w.update(0.016f)
+        var live = 0
+        for (s in 0 until World.MAX_SPEARS) if (w.spLife[s] > 0f) { live++; assertTrue("mızrak kalabalık yöne (sağa) gitmeli", w.spDX[s] > 0.8f) }
+        assertEquals("tek mızrak", 1, live)
+        repeat(40) { w.update(0.016f) }
+        // Delip geçer: sıradaki üç yaratığın üçü de hasar almıştır; soldaki almamıştır
+        assertTrue(w.ehp[a] < 1e6f && w.ehp[b] < 1e6f && w.ehp[c] < 1e6f)
+        assertEquals(1e6f, w.ehp[d], 0f)
+        // Menzil sonunda döner, dönüşte bir daha vurur ve kahramana varınca biter
+        val once = 1e6f - w.ehp[a]
+        var back = false
+        repeat(55) { w.update(0.016f); for (s in 0 until World.MAX_SPEARS) if (w.spLife[s] > 0f && w.spBack[s]) back = true }
+        assertTrue("mızrak geri dönmeli", back)
+        assertTrue("dönüşte bir daha vurmalı", 1e6f - w.ehp[a] > once)
+        for (s in 0 until World.MAX_SPEARS) assertTrue("kahramana varınca bitmeli", w.spLife[s] <= 0f)
+
+        // Nihai hâl: mızrak düz gitmez; dağınık duran yaratıkları tek tek kovalayıp deler
+        val w2 = World()
+        w2.viewW = 1000f; w2.viewH = 500f
+        w2.hero.invuln = 1e9f; w2.hero.cooldown = 1e9f
+        w2.power[World.SPEAR] = World.MAX_POWER
+        val xs = floatArrayOf(200f, 320f, 260f, -150f, -260f, 40f); val ys = floatArrayOf(0f, 180f, -200f, 220f, -120f, -300f)
+        val ids = IntArray(xs.size) { w2.addEnemy(World.SKELETON, xs[it], ys[it]).also { i -> w2.ehp[i] = 1e6f; w2.estun[i] = 1e9f } }
+        w2.update(0.016f)
+        // 2,5 saniye: düz giden mızraklar dört bir yandaki altı yaratığın hepsine bu sürede değemezdi
+        var n = 0
+        while (n++ < 156) w2.update(0.016f)
+        var hit = 0
+        for (i in ids) if (w2.ehp[i] < 1e6f) hit++
+        assertEquals("dört bir yana dağılmış altı yaratığın hepsini kovalayıp delmeli", xs.size, hit)
+    }
 }
