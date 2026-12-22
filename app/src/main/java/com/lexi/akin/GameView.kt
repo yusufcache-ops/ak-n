@@ -53,8 +53,11 @@ class GameView(ctx: Context) : View(ctx) {
     private var recordText = ""
     private var showFps = prefs.getBoolean("fps", true)
     private var musicOn = prefs.getBoolean("music", true)
-    /** Müzik düzeyi, 0..10 (0: sessiz). */
-    private var musicVol = prefs.getInt("musicVol", 7).coerceIn(0, MUSIC_STEPS)
+    /** Müzik düzeyi, 0..100 (0: sessiz). Eski sürümün 0..10 basamağı yüzdeye çevrilir. */
+    private var musicVol = if (prefs.contains("musicPct")) prefs.getInt("musicPct", 70).coerceIn(0, 100)
+        else (prefs.getInt("musicVol", 7) * 10).coerceIn(0, 100)
+    /** Kaydırıcıyı sürükleyen parmak (-1: yok). */
+    private var volPointer = -1
     private val music = Music(ctx)
 
     /**
@@ -236,8 +239,6 @@ class GameView(ctx: Context) : View(ctx) {
     private val btnClose = RectF()
     private val rowFps = RectF()
     private val rowMusic = RectF()
-    private val btnVolDown = RectF()
-    private val btnVolUp = RectF()
     private val volBar = RectF()
     private val btnUpdate = RectF()
     private val btnAgain = RectF()
@@ -362,6 +363,13 @@ class GameView(ctx: Context) : View(ctx) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val x = e.getX(i) / us
                 val y = e.getY(i) / us
+                if (screen == Screen.SETTINGS && volPointer == -1 &&
+                    x >= volBar.left - 40f && x <= volBar.right + 40f && y >= volBar.top - 50f && y <= volBar.bottom + 50f) {
+                    // Kaydırıcı tutuldu: parmak kalkana kadar düzeyi o yönetir (ses anında değişir, kalkınca saklanır)
+                    volPointer = e.getPointerId(i)
+                    setVolume(volAt(x), save = false)
+                    return true
+                }
                 if (screen != Screen.GAME) { menuTap(x, y); return true }
                 if (pauseBtn.contains(x, y)) { screen = Screen.PAUSE; releaseStick(); return true }
                 // Joystick'e ya da yakın çevresine basılınca tutulur
@@ -372,25 +380,32 @@ class GameView(ctx: Context) : View(ctx) {
                 }
             }
             MotionEvent.ACTION_MOVE -> {
+                val vi = e.findPointerIndex(volPointer)
+                if (volPointer != -1 && vi >= 0) setVolume(volAt(e.getX(vi) / us), save = false)
                 val idx = e.findPointerIndex(stickPointer)
                 if (stickPointer != -1 && idx >= 0) {
                     stick.touch(e.getX(idx) / us, e.getY(idx) / us)
                     world.moveX = stick.x; world.moveY = stick.y
                 }
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP ->
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 if (e.getPointerId(i) == stickPointer) releaseStick()
-            MotionEvent.ACTION_CANCEL -> releaseStick()
+                if (e.getPointerId(i) == volPointer) { volPointer = -1; setVolume(musicVol, save = true) }
+            }
+            MotionEvent.ACTION_CANCEL -> { releaseStick(); if (volPointer != -1) { volPointer = -1; setVolume(musicVol, save = true) } }
         }
         return true
     }
 
     /** Müzik düzeyini ayarlar ve saklar; düzey değişince müzik de açılır (kısık düzeyde kapalı kalmasın). */
-    private fun setVolume(v: Int) {
-        musicVol = v.coerceIn(0, MUSIC_STEPS)
+    private fun setVolume(v: Int, save: Boolean) {
+        musicVol = v.coerceIn(0, 100)
         musicOn = musicVol > 0
-        prefs.edit().putInt("musicVol", musicVol).putBoolean("music", musicOn).apply()
+        if (save) prefs.edit().putInt("musicPct", musicVol).putBoolean("music", musicOn).apply()
     }
+
+    /** Kaydırıcıda [x] konumunun (arayüz birimi) karşılığı olan düzey. */
+    private fun volAt(x: Float): Int = Math.round((x - volBar.left) / volBar.width() * 100f)
 
     private fun menuTap(x: Float, y: Float) {
         when (screen) {
@@ -420,11 +435,6 @@ class GameView(ctx: Context) : View(ctx) {
                     musicOn = !musicOn
                     prefs.edit().putBoolean("music", musicOn).apply()
                 }
-                btnVolDown.contains(x, y) -> setVolume(musicVol - 1)
-                btnVolUp.contains(x, y) -> setVolume(musicVol + 1)
-                // Çubuğa dokununca düzey doğrudan oraya gelir (dokunma payı için biraz geniş)
-                x >= volBar.left - 10f && x <= volBar.right + 10f && y >= volBar.top - 24f && y <= volBar.bottom + 24f ->
-                    setVolume(ceil((x - volBar.left) / 40f).toInt())
                 btnUpdate.contains(x, y) -> when (Updater.state) {
                     is UpdateState.Available -> Updater.install(context)
                     is UpdateState.Downloading, is UpdateState.Installing, is UpdateState.Checking -> {}
@@ -453,7 +463,7 @@ class GameView(ctx: Context) : View(ctx) {
 
         val inMenu = screen == Screen.MENU || (screen == Screen.SETTINGS && settingsFrom == Screen.MENU)
         // Müzik: menüde menü parçası; oyunda oyun parçası, pencere açıkken (duraklatma, oyun bitti) kısılır
-        val vol = if (musicOn) musicVol / MUSIC_STEPS.toFloat() else 0f
+        val vol = if (musicOn) musicVol / 100f else 0f
         if (inMenu) music.aim(MUSIC_MENU * vol, 0f)
         else music.aim(0f, vol * (if (screen == Screen.GAME || screen == Screen.LEVELUP) MUSIC_GAME else MUSIC_GAME * MUSIC_DUCK))
         music.update(dt.coerceAtMost(0.1f))
@@ -1817,19 +1827,19 @@ class GameView(ctx: Context) : View(ctx) {
         fill.color = LINE
         c.drawRect(l, ym + 122f, r, ym + 124f, fill)
 
-        // Müzik düzeyi: eksi, on basamaklı çubuk, artı (müzik kapalıyken soluk)
+        // Müzik düzeyi: kaydırıcı (müzik kapalıyken soluk). Parmakla sürüklenir ya da ray üstünde bir yere dokunulur.
         val yv = ym + 136f
         font(pxMed, 36f, if (musicOn) CREAM else MUTED, Paint.Align.LEFT)
         c.drawText("Müzik düzeyi", l, yv + 75f, text)
-        btnVolUp.set(r - 84f, yv + 20f, r, yv + 104f)
-        volBar.set(btnVolUp.left - 20f - MUSIC_STEPS * 40f + 8f, yv + 34f, btnVolUp.left - 20f, yv + 90f)
-        btnVolDown.set(volBar.left - 20f - 84f, yv + 20f, volBar.left - 20f, yv + 104f)
-        button(c, btnVolDown, "−", size = 44f)
-        button(c, btnVolUp, "+", size = 44f)
-        for (j in 0 until MUSIC_STEPS) {
-            val x = volBar.left + j * 40f
-            box(c, x, volBar.top, x + 32f, volBar.bottom, if (j < musicVol) (if (musicOn) GOLD else GOLD_DARK) else GLASS, if (j < musicVol) 0 else GOLD_DARK)
-        }
+        volBar.set(r - VOL_W, yv + 52f, r, yv + 72f)
+        val kx = volBar.left + volBar.width() * musicVol / 100f
+        box(c, volBar.left, volBar.top, volBar.right, volBar.bottom, GLASS, GOLD_DARK)
+        if (musicVol > 0) box(c, volBar.left, volBar.top, kx, volBar.bottom, if (musicOn) GOLD else GOLD_DARK)
+        // Topuz
+        box(c, kx - 18f, yv + 30f + 6f, kx + 18f, yv + 94f + 6f, GOLD_DARK)
+        box(c, kx - 18f, yv + 30f, kx + 18f, yv + 94f, if (musicOn) GOLD else MUTED, if (musicOn) GOLD_LIGHT else 0)
+        font(pxMed, 30f, if (musicOn) CREAM else MUTED, Paint.Align.RIGHT)
+        c.drawText("$musicVol", volBar.left - 36f, yv + 73f, text)
         fill.color = LINE
         c.drawRect(l, yv + 122f, r, yv + 124f, fill)
 
@@ -1890,7 +1900,8 @@ class GameView(ctx: Context) : View(ctx) {
         /** Arayüzün birim yüksekliği (tasarımdaki ekran). */
         const val UI_H = 1080f
         /** Müzik düzeyleri: menü, oyun ve pencere açıkken oyunun kısılma oranı. */
-        const val MUSIC_STEPS = 10
+        /** Müzik kaydırıcısının ray uzunluğu (arayüz birimi). */
+        const val VOL_W = 460f
         const val MUSIC_MENU = 1f
         const val MUSIC_GAME = 0.8f
         const val MUSIC_DUCK = 0.4f

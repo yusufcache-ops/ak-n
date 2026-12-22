@@ -1,5 +1,3 @@
-Müzik geldi.
+Müzik düzeyi artık kaydırıcı.
 
-- Menü müziği ve oyun müziği: karanlık ortaçağ havasında, kesintisiz dönen iki parça; geçişler yumuşak
-- Duraklatınca müzik kısılır, uygulamadan çıkınca susar
-- Ayarlar: müziği aç/kapa ve on basamaklı müzik düzeyi
+- Ayarlar: müzik düzeyi parmakla sürüklenen bir kaydırıcı oldu (0–100)
