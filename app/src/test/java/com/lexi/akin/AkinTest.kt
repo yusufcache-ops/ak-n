@@ -901,26 +901,25 @@ class AkinTest {
         assertTrue("yanarken hasar almalı", w.ehp[far] < h1)
         repeat(200) { w.update(0.016f) }
         assertTrue("bir süre sonra sönmeli", w.eburn[far] <= 0f)
-        // Nihai hâl değilken yerde ateş kalmaz
-        for (q in 0 until World.MAX_SCORCH) assertTrue(w.scAge[q] >= World.SCORCH_TIME)
+        // Nihai hâl değilken sütun çıkmaz
+        for (q in 0 until World.MAX_PILLARS) assertTrue(w.plAge[q] >= World.PILLAR_TIME)
 
-        // Nihai hâl: dalganın geçtiği yerde ateş kalır; sonradan oraya gelen de tutuşur
+        // Nihai hâl (Ateş Sütunu): vurulanlardan birinin altından sütun fışkırır, yanındakine ağır hasar verir
         val w2 = World()
         w2.viewW = 1000f; w2.viewH = 500f
         w2.hero.invuln = 1e9f
         w2.power[World.FLAME] = World.MAX_POWER
         val n2 = w2.addEnemy(World.SKELETON, 70f, 0f); w2.ehp[n2] = 1e6f; w2.estun[n2] = 1e9f
         var t = 0
-        var any = false
-        while (!any && t++ < 2000) { w2.update(0.016f); w2.ex[n2] = 70f; w2.ey[n2] = 0f; for (q in 0 until World.MAX_SCORCH) if (w2.scAge[q] < World.SCORCH_TIME) any = true }
-        assertTrue("yerde ateş kalmalı", any)
+        var pq = -1
+        while (pq < 0 && t++ < 4000) { w2.update(0.016f); w2.ex[n2] = 70f; w2.ey[n2] = 0f; for (q in 0 until World.MAX_PILLARS) if (w2.plAge[q] < 0f) pq = q }
+        assertTrue("sütun çıkmalı", pq >= 0)
+        assertEquals(70f, w2.plX[pq], 30f)
+        // Fışkırmadan önce yanına konan yaratık, sütunun hasarını yer ve tutuşur
         w2.hero.cooldown = 1e9f
+        val by = w2.addEnemy(World.SKELETON, w2.plX[pq] - 30f, w2.plY[pq] + 20f); w2.ehp[by] = 1e6f; w2.estun[by] = 1e9f
         repeat(30) { w2.update(0.016f) }
-        var q0 = -1
-        for (q in 0 until World.MAX_SCORCH) if (w2.scAge[q] < World.SCORCH_TIME - 1.5f) q0 = q
-        assertTrue(q0 >= 0)
-        val late = w2.addEnemy(World.SKELETON, w2.scX[q0], w2.scY[q0]); w2.ehp[late] = 1e6f; w2.estun[late] = 1e9f
-        repeat(50) { w2.update(0.016f) }
-        assertTrue("yanan toprağa basan tutuşmalı", w2.ehp[late] < 1e6f)
+        assertTrue("sütun ağır hasar vermeli", 1e6f - w2.ehp[by] >= w2.waveDamage() * World.PILLAR_POWER - 1f)
+        assertTrue("sütun tutuşturmalı", w2.eburn[by] > 0f)
     }
 }

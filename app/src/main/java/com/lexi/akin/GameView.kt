@@ -812,7 +812,6 @@ class GameView(ctx: Context) : View(ctx) {
             c.scale(ws, ws)
             drawAura(c)
             drawPuddles(c)
-            drawScorch(c)
             drawFallen(c)
             drawSorted(c)
             drawEffects(c)
@@ -1647,61 +1646,7 @@ class GameView(ctx: Context) : View(ctx) {
     }
 
     /**
-     * Yanan Toprak (Ateş Dalgası'nın nihai hâli): dalganın geçtiği yerde yay yay ateş yarıkları kalır. Zemin kararır,
-     * yarıklar kor gibi parlar, üstlerinde alçak alevler yanar. Yaratıkların ALTINA çizilir, onları örtmez. Bütün ateş
-     * ekran boyundaki tek bir ısı resmine eklendiği için komşu ateşler birleşip kesintisiz şeritler olur.
-     */
-    private fun drawScorch(c: Canvas) {
-        val w = world
-        if (w.power[World.FLAME] < World.MAX_POWER) return
-        var any = false
-        for (q in 0 until World.MAX_SCORCH) if (w.scAge[q] < World.SCORCH_TIME) { any = true; break }
-        if (!any) return
-        val kf = k.toFloat()
-        val gw = width / k + 2; val gh = height / k + 2
-        if (gndBmp == null || gndBmp!!.width != gw || gndBmp!!.height != gh) {
-            gndBmp = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888); gndCv = Canvas(gndBmp!!); gndPx = IntArray(gw * gh)
-        }
-        c.save(); c.scale(1f / ws, 1f / ws)
-        // Kararmış toprak
-        flat.color = SCORCH
-        for (q in 0 until World.MAX_SCORCH) {
-            val age = w.scAge[q]
-            if (age >= World.SCORCH_TIME) continue
-            val sx = Math.round((w.scX[q] - left) * ws / kf) * kf; val sy = Math.round((w.scY[q] - top) * ws / kf) * kf
-            val f = minOf(1f, age / 0.3f, (World.SCORCH_TIME - age) / 1.2f)
-            flat.alpha = (105 * f).toInt()
-            c.drawOval(sx - 14f * kf, sy - 7f * kf, sx + 14f * kf, sy + 7f * kf, flat)
-        }
-        flat.alpha = 255
-        heatUse(gndBmp!!, gndCv!!, gndPx!!, 0f, 0f)
-        for (q in 0 until World.MAX_SCORCH) {
-            val age = w.scAge[q]
-            if (age >= World.SCORCH_TIME) continue
-            val ax = (w.scX[q] - left) * ws / kf; val ay = (w.scY[q] - top) * ws / kf
-            if (ax < -30f || ay < -30f || ax > gw + 30f || ay > gh + 40f) continue
-            // Önce parlayıp tutuşur, sonuna doğru alev çekilir, geriye kor kalır
-            val f = minOf(1f, age / 0.25f, (World.SCORCH_TIME - age) / 1.4f)
-            val flare = 1f + 1.2f * (1f - minOf(1f, age / 0.35f))
-            // Kor yarığı
-            for (j in 0 until 3) {
-                val ox = (Terrain.rand(q, j, 471) - 0.5f) * 15f; val oy = (Terrain.rand(j, q, 473) - 0.5f) * 5f
-                val pulse = 0.82f + 0.18f * kotlin.math.sin(windTime * 4f + q * 1.3f + j)
-                heatBlob(ax + ox, ay + oy, 4.6f, (40f * minOf(1f, (World.SCORCH_TIME - age) / 0.5f, age / 0.15f) * pulse * flare).toInt())
-            }
-            // Alev dilleri
-            for (j in 0 until 5) {
-                val ph = (windTime * (1.3f + 0.6f * Terrain.rand(q, j, 461)) + Terrain.rand(j, q, 463)) % 1f
-                val x = (Terrain.rand(q * 7 + j, 2, 467) - 0.5f) * 18f + kotlin.math.sin(windTime * 6f + j * 2f + q) * 2f * ph
-                heatBlob(ax + x, ay - 2f - ph * 17f * f, 3.4f * (1f - ph) + 1.1f, (64 * (1f - ph) * f * flare).toInt())
-            }
-        }
-        heatDraw(c, 0f, 0f)
-        c.restore()
-    }
-
-    /**
-     * Ateş Dalgası: kılıçtan çıkıp genişleyerek ilerleyen alev yayı; nihai hâlde yerde kalan ateşler (Yanan Toprak);
+     * Ateş Dalgası: kılıçtan çıkıp genişleyerek ilerleyen alev yayı; nihai hâlde yerden fışkıran alev sütunları;
      * tutuşmuş yaratıkların üstünde titreyen küçük alevler.
      */
     private fun drawFlames(c: Canvas) {
@@ -1740,6 +1685,65 @@ class GameView(ctx: Context) : View(ctx) {
                 c.drawRect(Math.round(sx / kf) * kf, Math.round(sy / kf) * kf, Math.round(sx / kf) * kf + kf, Math.round(sy / kf) * kf + kf, flat)
             }
             flat.alpha = 255
+        }
+        // Ateş Sütunu: önce yer kızarır, sonra alev fışkırıp yükselir; sönerken dipten kopup yukarı çekilir
+        for (q in 0 until World.MAX_PILLARS) {
+            val age = w.plAge[q]
+            if (age >= World.PILLAR_TIME) continue
+            val sx = (w.plX[q] - left) * ws; val sy = (w.plY[q] - top) * ws
+            if (sx < -300f || sx > width + 300f || sy < -100f || sy > height + 400f) continue
+            heatUse(fireBmp, fireCv, firePx, FIRE_SZ / 2f, FIRE_SZ / 2f)
+            if (age < 0f) {
+                // Yer kızarır: fışkıracağı yeri gösterir
+                val g = 1f + age / World.PILLAR_DELAY
+                flat.color = SCORCH; flat.alpha = (150 * g).toInt()
+                c.drawOval(sx - 13f * kf, sy - 6f * kf, sx + 13f * kf, sy + 6f * kf, flat); flat.alpha = 255
+                for (j in 0 until 5) heatBlob((Terrain.rand(q, j, 501) - 0.5f) * 16f * g, (Terrain.rand(j, q, 503) - 0.5f) * 6f * g, 3.2f + 2f * g, (24f + 44f * g).toInt())
+            } else {
+                val t = age / World.PILLAR_TIME
+                val rise = ease(minOf(1f, age / 0.11f))
+                val out = ((t - 0.42f) / 0.58f).coerceIn(0f, 1f)
+                val fade = 1f - out * out
+                flat.color = SCORCH; flat.alpha = (170 * fade).toInt()
+                c.drawOval(sx - 15f * kf, sy - 7f * kf, sx + 15f * kf, sy + 7f * kf, flat); flat.alpha = 255
+                val hgt = PILLAR_H * rise * (1f + 0.12f * out)
+                // Dipteki patlama halkası
+                val ring = minOf(1f, age / 0.16f)
+                val ringHeat = 46f * (1f - (t * 2.2f).coerceAtMost(1f))
+                for (j in 0 until 9) {
+                    val a = j * 0.698f + q
+                    heatBlob(cos(a) * 15f * ring, sin(a) * 6.5f * ring - 1f, 4.6f, ringHeat.toInt())
+                }
+                // Gövde: dipte kalın ve en sıcak, yukarı doğru incelir ve dalgalanır
+                for (j in 0 until 26) {
+                    val v = j / 25f
+                    if (v < out * 0.85f) continue
+                    val wob = kotlin.math.sin(windTime * 13f + v * 6.5f + q * 2f) * 2.6f * v
+                    val wd = (10.5f - 6.5f * v) * (0.75f + 0.25f * fade) * (0.9f + 0.2f * Terrain.rand(j, q + (windTime * 12f).toInt(), 507))
+                    heatBlob(wob, -v * hgt - 2f, wd, ((40f - 17f * v) * fade * (0.5f + 0.5f * rise)).toInt())
+                }
+                // Gövdeden kopan alev dilleri
+                for (j in 0 until 7) {
+                    val ph = (windTime * (2.2f + Terrain.rand(q, j, 509)) + Terrain.rand(j, q, 511)) % 1f
+                    val side = if (j % 2 == 0) 1f else -1f
+                    val v = Terrain.rand(j, q, 513)
+                    heatBlob(side * (4f + ph * 9f), -v * hgt - ph * 12f, 3f * (1f - ph) + 1f, (52f * (1f - ph) * fade).toInt())
+                }
+            }
+            heatDraw(c, sx, sy)
+            if (age >= 0f) {
+                // Savrulan kıvılcımlar
+                val t = age / World.PILLAR_TIME
+                for (j in 0 until 12) {
+                    val a = Terrain.rand(q, j, 517) * 6.283f; val sp = 30f + 50f * Terrain.rand(j, q, 519)
+                    val px = sx + cos(a) * sp * t * kf * 0.6f
+                    val py = sy - (PILLAR_H * 0.5f * Terrain.rand(j, q, 521) + sp * t * 1.3f - 46f * t * t) * kf
+                    flat.color = if (j % 2 == 0) FIRE_YELLOW else FIRE_ORANGE
+                    flat.alpha = (255 * (1f - t)).toInt()
+                    c.drawRect(Math.round(px / kf) * kf, Math.round(py / kf) * kf, Math.round(px / kf) * kf + kf, Math.round(py / kf) * kf + kf, flat)
+                }
+                flat.alpha = 255
+            }
         }
         // Yanan yaratıkların üstündeki alevler
         for (i in 0 until w.enemyCount) {
@@ -3236,12 +3240,14 @@ class GameView(ctx: Context) : View(ctx) {
         const val SHINE_TIME = 0.7f
         /** Saldırı yeteneklerinin adı, nihai hâlinin adı ve kartta yazanlar; World'deki yetenek sırasıyla. */
         val POWER_NAME = arrayOf("Seken Yıldırım", "Aura", "Veba", "Kan Mızrağı", "Ateş Dalgası")
-        val POWER_FINAL = arrayOf("Gök Gazabı", "Kan Halesi", "Kara Veba", "Kan Avcısı", "Yanan Toprak")
+        val POWER_FINAL = arrayOf("Gök Gazabı", "Kan Halesi", "Kara Veba", "Kan Avcısı", "Ateş Sütunu")
         /** Isı resminin kenarı (sanat pikseli): en uzun dalga ortadan her yöne sığmalı. */
         const val FIRE_SZ = 460
         /** Bir dalgadaki en çok alev topağı; alevin dalganın arkasında kalan boyu (sanat pikseli). */
         const val FLAME_N = 300
         const val FLAME_TRAIL = 26f
+        /** Ateş sütununun boyu (sanat pikseli). */
+        const val PILLAR_H = 62f
         const val FIRE_WHITE = 0xFFFFF4C8.toInt()
         const val FIRE_YELLOW = 0xFFFFC83C.toInt()
         const val FIRE_ORANGE = 0xFFFF7A1E.toInt()
@@ -3251,7 +3257,7 @@ class GameView(ctx: Context) : View(ctx) {
         const val SCORCH = 0xFF100808.toInt()
         val POWER_TEXT = arrayOf("Gökten iner, düşmanlar arasında seker", "Çevrendekilere hasar verir, can çeker", "Zehirler; ölen, çevresine bulaştırır", "Kalabalığı delip geçer, sana geri döner", "Kılıcın her üç vuruşta bir ateş salar")
         val POWER_UP_TEXT = arrayOf("Daha çok sekme, daha uzağa, daha sert", "Daha geniş, daha sert, daha çok can", "Daha sert, daha uzun, daha çok bulaşır", "Daha sert, daha uzağa, daha sık", "Daha geniş, daha sert, daha uzun yanar")
-        val POWER_FINAL_TEXT = arrayOf("Son halkada patlar", "İçindekiler yavaşlar", "Zehirliler ölmeden de bulaştırır", "Düşmanları kovalar, tek tek deler", "Dalganın geçtiği toprak yanar, basanı tutuşturur")
+        val POWER_FINAL_TEXT = arrayOf("Son halkada patlar", "İçindekiler yavaşlar", "Zehirliler ölmeden de bulaştırır", "Düşmanları kovalar, tek tek deler", "Vurulanların altından alev sütunu fışkırır")
         const val SPEAR_LIGHT = 0xFFFF4A4A.toInt()
         const val SPEAR_DARK = 0xFFC01428.toInt()
 
