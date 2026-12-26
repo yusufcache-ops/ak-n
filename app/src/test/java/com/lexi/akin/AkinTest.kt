@@ -901,6 +901,28 @@ class AkinTest {
         assertTrue("yanarken hasar almalı", w.ehp[far] < h1)
         repeat(200) { w.update(0.016f) }
         assertTrue("bir süre sonra sönmeli", w.eburn[far] <= 0f)
+        // Dalga yaratıkların içinden geçer: arka arkaya dizilenlerin hepsine vurur ve hiçbirini itmez
+        val w3 = World(7)
+        w3.viewW = 1000f; w3.viewH = 500f
+        w3.hero.invuln = 1e9f
+        w3.power[World.FLAME] = 1
+        val row = IntArray(5) { w3.addEnemy(World.SKELETON, 60f + it * 38f, 0f) }
+        for (i in row) { w3.ehp[i] = 1e6f; w3.estun[i] = 1e9f }
+        // Sıranın dışında, kılıcın ve itişen kalabalığın yetişmediği biri: dalga ona vurur ama yerinden oynatmaz
+        val lone = w3.addEnemy(World.SKELETON, 160f, 70f); w3.ehp[lone] = 1e6f; w3.estun[lone] = 1e9f
+        var g = 0; var seen = false; var gone = false
+        while (!gone && g++ < 2000) {
+            w3.update(0.016f)
+            var live = false; for (s in 0 until World.MAX_WAVES) if (w3.wvLife[s] > 0f) live = true
+            if (live) seen = true else if (seen) gone = true
+        }
+        assertTrue(gone)
+        assertTrue("yandakine de vurmalı", w3.ehp[lone] < 1e6f)
+        assertEquals("dalga itmemeli", 160f, w3.ex[lone], 0.5f); assertEquals(70f, w3.ey[lone], 0.5f)
+        for ((n, i) in row.withIndex()) {
+            assertTrue("sıradaki $n. yaratığa da vurmalı", 1e6f - w3.ehp[i] >= w3.waveDamage())
+        }
+
         // Nihai hâl değilken sütun çıkmaz
         for (q in 0 until World.MAX_PILLARS) assertTrue(w.plAge[q] >= World.PILLAR_TIME)
 
@@ -916,9 +938,13 @@ class AkinTest {
         assertTrue("sütun çıkmalı", pq >= 0)
         // Fışkırmadan önce yanına konan yaratık, sütunun hasarını yer ve tutuşur
         w2.hero.cooldown = 1e9f
-        val by = w2.addEnemy(World.SKELETON, w2.plX[pq] - 30f, w2.plY[pq] + 20f); w2.ehp[by] = 1e6f; w2.estun[by] = 1e9f
+        // (Araya doğup ölen yaratıklar sıra numaralarını kaydırabildiği için yaratık canından tanınır)
+        val by0 = w2.addEnemy(World.SKELETON, w2.plX[pq] - 30f, w2.plY[pq] + 20f); w2.ehp[by0] = 2e6f; w2.estun[by0] = 1e9f
         repeat(30) { w2.update(0.016f) }
-        assertTrue("sütun ağır hasar vermeli", 1e6f - w2.ehp[by] >= w2.waveDamage() * World.PILLAR_POWER - 1f)
+        var by = -1
+        for (i in 0 until w2.enemyCount) if (w2.ehp[i] > 1.5e6f) by = i
+        assertTrue(by >= 0)
+        assertTrue("sütun ağır hasar vermeli", 2e6f - w2.ehp[by] >= w2.waveDamage() * World.PILLAR_POWER - 1f)
         assertTrue("sütun tutuşturmalı", w2.eburn[by] > 0f)
     }
 }

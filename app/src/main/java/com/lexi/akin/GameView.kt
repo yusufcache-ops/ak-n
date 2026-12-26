@@ -812,6 +812,7 @@ class GameView(ctx: Context) : View(ctx) {
             c.scale(ws, ws)
             drawAura(c)
             drawPuddles(c)
+            drawWaves(c)
             drawFallen(c)
             drawSorted(c)
             drawEffects(c)
@@ -1645,11 +1646,8 @@ class GameView(ctx: Context) : View(ctx) {
         c.drawBitmap(bmp, src, dstPx, pixel)
     }
 
-    /**
-     * Ateş Dalgası: kılıçtan çıkıp genişleyerek ilerleyen alev yayı; nihai hâlde yerden fışkıran alev sütunları;
-     * tutuşmuş yaratıkların üstünde titreyen küçük alevler.
-     */
-    private fun drawFlames(c: Canvas) {
+    /** Ateş dalgası yerden, yaratıkların ALTINDAN çizilir: onları örtmez, aralarından geçer. */
+    private fun drawWaves(c: Canvas) {
         val w = world
         if (w.power[World.FLAME] <= 0) return
         val kf = k.toFloat()
@@ -1671,21 +1669,33 @@ class GameView(ctx: Context) : View(ctx) {
                 // Yayın uçlarına doğru alev incelir
                 val edge = 1f - u * u * u * u * 0.7f
                 val heat = (9f + 44f * (1f - back / FLAME_TRAIL) * (1f - back / FLAME_TRAIL)) * life * edge
-                heatBlob(cos(a) * d, sin(a) * d - back * 0.35f, (2.5f + 4.5f * r3) * (0.55f + 0.45f * life), heat.toInt())
+                heatBlob(cos(a) * d, sin(a) * d - back * 0.35f, (2f + 3.4f * r3) * (0.55f + 0.45f * life), heat.toInt())
             }
-            heatDraw(c, (w.wvX[s] - left) * ws, (w.wvY[s] - 26f - top) * ws)
+            heatDraw(c, (w.wvX[s] - left) * ws, (w.wvY[s] - 8f - top) * ws)
             // Dalganın önünde savrulan kıvılcımlar
             for (j in 0 until 14) {
                 val r1 = Terrain.rand(j, s + 5, 451); val r2 = Terrain.rand(j, s + 6, 453)
                 val a = a0 + (r1 - 0.5f) * 2f * arc
                 val d = (d0 + 4f + r2 * 14f) * kf
-                val sx = (w.wvX[s] - left) * ws + cos(a) * d; val sy = (w.wvY[s] - 26f - top) * ws + sin(a) * d - r2 * 10f * kf
+                val sx = (w.wvX[s] - left) * ws + cos(a) * d; val sy = (w.wvY[s] - 8f - top) * ws + sin(a) * d - r2 * 10f * kf
                 flat.color = if (j % 2 == 0) FIRE_YELLOW else FIRE_ORANGE
                 flat.alpha = (255 * life * (0.5f + 0.5f * kotlin.math.sin(windTime * 20f + j))).toInt().coerceIn(0, 255)
                 c.drawRect(Math.round(sx / kf) * kf, Math.round(sy / kf) * kf, Math.round(sx / kf) * kf + kf, Math.round(sy / kf) * kf + kf, flat)
             }
             flat.alpha = 255
         }
+        c.restore()
+    }
+
+    /**
+     * Ateş Dalgası: kılıçtan çıkıp genişleyerek ilerleyen alev yayı; nihai hâlde yerden fışkıran alev sütunları;
+     * tutuşmuş yaratıkların üstünde titreyen küçük alevler.
+     */
+    private fun drawFlames(c: Canvas) {
+        val w = world
+        if (w.power[World.FLAME] <= 0) return
+        val kf = k.toFloat()
+        c.save(); c.scale(1f / ws, 1f / ws)
         // Ateş Sütunu: önce yer kızarır, sonra alev fışkırıp yükselir; sönerken dipten kopup yukarı çekilir
         for (q in 0 until World.MAX_PILLARS) {
             val age = w.plAge[q]
@@ -3245,7 +3255,7 @@ class GameView(ctx: Context) : View(ctx) {
         const val FIRE_SZ = 460
         /** Bir dalgadaki en çok alev topağı; alevin dalganın arkasında kalan boyu (sanat pikseli). */
         const val FLAME_N = 300
-        const val FLAME_TRAIL = 26f
+        const val FLAME_TRAIL = 18f
         /** Ateş sütununun boyu (sanat pikseli). */
         const val PILLAR_H = 62f
         const val FIRE_WHITE = 0xFFFFF4C8.toInt()

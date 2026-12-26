@@ -545,7 +545,8 @@ class World(seed: Long = System.nanoTime()) {
                         wvLeft[s]--
                     }
                 }
-                hit(i, dmg, wvX[s], wvY[s], KNOCKBACK * 0.6f)
+                // Dalga itmez: yaratıkların içinden geçer, arkadakilere de aynı gücüyle vurur
+                if (!hit(i, dmg, wvX[s], wvY[s], 0f)) ehurt[i] = ENEMY_HURT
             }
         }
         // Sütunlar: fışkırdığı an çevresindeki herkese ağır hasar verir, tutuşturur
@@ -1489,10 +1490,10 @@ class World(seed: Long = System.nanoTime()) {
         const val MAX_WAVES = 4
         /** Dalganın ilerleme hızı, menzili, yayının yarı açısı (radyan) ve kalınlığı. */
         const val WAVE_SPEED = 560f
-        const val WAVE_RANGE = 230f
-        const val WAVE_RANGE_STEP = 28f
-        const val WAVE_ARC = 0.62f
-        const val WAVE_ARC_STEP = 0.04f
+        const val WAVE_RANGE = 200f
+        const val WAVE_RANGE_STEP = 22f
+        const val WAVE_ARC = 0.46f
+        const val WAVE_ARC_STEP = 0.03f
         const val WAVE_THICK = 30f
         const val WAVE_DAMAGE = 12f
         const val WAVE_DAMAGE_STEP = 4f
@@ -1507,8 +1508,8 @@ class World(seed: Long = System.nanoTime()) {
         // Nihai hâl (Ateş Sütunu): dalganın vurduklarından birkaçının altından fışkıran alev
         const val MAX_PILLARS = 10
         /** Bir dalganın çıkarabileceği en çok sütun ve vurulan her yaratıkta sütun çıkma olasılığı. */
-        const val PILLARS = 3
-        const val PILLAR_CHANCE = 0.4f
+        const val PILLARS = 1
+        const val PILLAR_CHANCE = 0.2f
         /** İki sütun arasında kalması gereken en az uzaklık. */
         const val PILLAR_GAP = 90f
         /** Yerin kızarmasından fışkırmaya kadar geçen süre; sütunun görünür ömrü. */
